@@ -1,7 +1,7 @@
 # Zhuoyue Browser
 
 Zhuoyue Browser (卓阅浏览器) is a HarmonyOS NEXT browser built on ArkWeb, with
-native iOS and Android shells sharing scripts and contracts through `core/`.
+native iOS, Android and Windows shells sharing scripts and contracts through `core/`.
 HarmonyOS is not rewritten in Flutter.
 
 ```
@@ -9,6 +9,7 @@ ohos/      HarmonyOS ArkTS/ArkWeb client (DevEco project)
 ios/       SwiftUI + WKWebView shell
 macos/     SwiftUI + WKWebView shell (Memory Saver focus)
 android/   Kotlin + Compose + WebView shell
+windows/   WPF + WebView2 shell (preview; desktop testing)
 web/       Public marketing site
 core/      Injected scripts, rule compiler, model contracts
 docs/      Architecture, signing, CI

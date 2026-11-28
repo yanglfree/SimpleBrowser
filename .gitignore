@@ -51,3 +51,10 @@ android/.kotlin/
 
 # Generated icon exports; rebuild with branding/zhuo-browser/build-icons.py.
 /branding/zhuo-browser/dist/
+
+# Windows shell build output (publish + zip are rebuilt with windows/build.ps1).
+windows/src/*/bin/
+windows/src/*/obj/
+windows/tests/*/bin/
+windows/tests/*/obj/
+windows/dist/

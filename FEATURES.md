@@ -12,10 +12,11 @@ and `README.md` for the V1 scope boundary.
 
 ## Multi-platform scope
 
-HarmonyOS remains the shipping client. iOS, macOS, and Android are separate
+HarmonyOS remains the shipping client. iOS, macOS, Android and Windows are separate
 native shells that consume `core/` (scripts, rule compilation, sync policy, and
 model keys). They do not share UI. Machine-readable buckets live in
-`core/spec/phone-v1.json`.
+`core/spec/phone-v1.json`. The `windows/` WPF + WebView2 shell is a desktop
+preview for behaviour testing (`windows/README.md`), not a store release.
 
 | Bucket | Meaning | Examples |
 |---|---|---|

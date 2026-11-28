@@ -18,6 +18,7 @@ don't rename them.
 ohos/     ArkTS/ArkWeb client (open THIS folder in DevEco, not the repo root)
 ios/      SwiftUI + WKWebView (XcodeGen project.yml)       macos/  SwiftUI + WKWebView, Memory Saver focus
 android/  Kotlin + Compose + system WebView               web/    marketing site (Cloudflare)
+windows/  WPF + WebView2 preview shell (desktop testing; `windows/README.md`)
 core/     injected JS, EasyList → WKContentRuleList compiler, kernel/model contracts, design tokens
 scripts/  Node regression tests + scripts/mobile_cicd/ (signing, artifact, release pipeline)
 cloudflare/mobile-distribution/   Worker for specified-device HAP distribution
@@ -70,6 +71,11 @@ cd ios && xcodegen generate --spec project.yml && xcodebuild test -project ZhuoB
 cd macos && xcodegen generate && xcodebuild test -project ZhuoBrowserMac.xcodeproj \
   -scheme ZhuoBrowserMacTests -destination 'platform=macOS' CODE_SIGN_IDENTITY="-"
 cd android && ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+
+# Windows preview shell (local only; needs the .NET 9 SDK + WebView2 runtime)
+cd windows\tests\ZhuoBrowser.Core.Tests && dotnet test
+powershell -ExecutionPolicy Bypass -File windows/build.ps1          # drift check + tests + publish + --smoke + zip
+powershell -ExecutionPolicy Bypass -File windows/Scripts/sync-core.ps1 [-Check]
 ```
 
 CI fails if the Android synced copy drifts (`git diff --exit-code` on `android/app/src/main/assets`;
