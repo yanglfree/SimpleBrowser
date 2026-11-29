@@ -8,7 +8,42 @@
         FontFamily="{StaticResource UiFont}" UseLayoutRounding="True"
         WindowStartupLocation="CenterScreen">
 
-    <Grid>
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <Style x:Key="SectionHeader" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush_text_primary}" />
+            <Setter Property="Margin" Value="0,18,0,8" />
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Meta}">
+            <Setter Property="Margin" Value="0,10,0,5" />
+        </Style>
+        <Style x:Key="CaseToggle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{DynamicResource Brush_text_primary}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="4">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush_hover}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush_accent_soft}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -17,7 +52,8 @@
         </Grid.RowDefinitions>
 
         <!-- ── tab strip ─────────────────────────────────────────────────── -->
-        <Grid Grid.Row="0" Margin="10,8,10,0">
+        <Grid x:Name="TabStripRoot" Grid.Row="0" Margin="10,8,10,0" Background="Transparent"
+              MouseLeftButtonDown="OnTabStripDoubleClick">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -25,7 +61,10 @@
 
             <ScrollViewer x:Name="TabScroller" HorizontalScrollBarVisibility="Hidden"
                           VerticalScrollBarVisibility="Disabled" PreviewMouseWheel="OnTabWheel">
-                <ItemsControl x:Name="TabItems">
+                <ItemsControl x:Name="TabItems"
+                              PreviewMouseLeftButtonDown="OnTabStripMouseDown"
+                              PreviewMouseMove="OnTabStripMouseMove"
+                              PreviewMouseLeftButtonUp="OnTabStripMouseUp">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" />
@@ -34,30 +73,77 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Border x:Name="TabRoot" CornerRadius="10,10,0,0" Margin="0,0,3,0"
-                                    Background="Transparent" Padding="12,7,6,7" Tag="{Binding}"
+                                    Background="Transparent" Padding="10,7,6,7" Tag="{Binding}"
                                     MouseLeftButtonDown="OnTabMouseDown" MouseDown="OnTabMouseDownMiddle"
+                                    ToolTip="{Binding Tooltip}"
                                     AutomationProperties.Name="{Binding DisplayTitle}">
+                                <Border.ContextMenu>
+                                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
+                                                 ContextMenuOpening="OnTabContextMenuOpening">
+                                        <MenuItem Header="{Binding PinLabel}" Click="OnTabPinMenu" Style="{StaticResource ContextMenuItem}" />
+                                        <MenuItem Header="{Binding MuteLabel}" Click="OnTabMuteMenu" Style="{StaticResource ContextMenuItem}" />
+                                        <Separator />
+                                        <MenuItem Header="复制标签页" Click="OnTabDuplicateMenu" Style="{StaticResource ContextMenuItem}" />
+                                        <MenuItem Header="复制链接地址" Click="OnTabCopyUrlMenu" Style="{StaticResource ContextMenuItem}" />
+                                        <MenuItem Header="{Binding ReaderMenuLabel}" Click="OnTabReaderMenu" Style="{StaticResource ContextMenuItem}" />
+                                        <Separator />
+                                        <MenuItem Header="关闭标签页" Click="OnTabCloseMenu" Style="{StaticResource ContextMenuItem}" />
+                                        <MenuItem Header="关闭其他标签页" Click="OnTabCloseOthersMenu" Style="{StaticResource ContextMenuItem}" />
+                                        <MenuItem Header="关闭右侧标签页" Click="OnTabCloseRightMenu" Style="{StaticResource ContextMenuItem}" />
+                                        <MenuItem Header="恢复关闭的标签页" Click="OnReopenClosedMenu" Style="{StaticResource ContextMenuItem}" />
+                                    </ContextMenu>
+                                </Border.ContextMenu>
                                 <Grid>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="TabIcon" Text="&#xE774;" Style="{StaticResource Icon}"
-                                                   FontSize="12" Margin="0,0,7,0"
-                                                   Foreground="{DynamicResource Brush_text_secondary}" />
-                                        <TextBlock x:Name="TabTitle" Grid.Column="1" Text="{Binding DisplayTitle}"
-                                                   FontSize="12.5" MaxWidth="190" TextTrimming="CharacterEllipsis"
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Grid Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
+                                        <Border CornerRadius="4" Background="{Binding Glyph.SoftTint}" />
+                                        <TextBlock Text="{Binding Glyph.Letter}" FontSize="9.5" FontWeight="SemiBold"
+                                                   Foreground="{Binding Glyph.Tint}" HorizontalAlignment="Center"
                                                    VerticalAlignment="Center" />
-                                        <Button x:Name="TabClose" Grid.Column="2" Style="{StaticResource TabCloseButton}"
-                                                Click="OnCloseTabClick" Tag="{Binding}" Focusable="False">
-                                            <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" />
-                                        </Button>
+                                        <Image Source="{Binding Glyph.Icon}" Width="16" Height="16"
+                                               RenderOptions.BitmapScalingMode="HighQuality" />
                                     </Grid>
-                                    <Border x:Name="TabAccent" Height="2" Margin="10,0,10,-1" CornerRadius="1"
-                                            VerticalAlignment="Bottom" Visibility="Collapsed"
-                                            Background="{DynamicResource Brush_accent}" />
+
+                                    <TextBlock x:Name="TabTitle" Grid.Column="1" Text="{Binding DisplayTitle}"
+                                               FontSize="12.5" MaxWidth="190" TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+
+                                    <TextBlock Grid.Column="2" Text="2" FontSize="9" FontWeight="SemiBold"
+                                               Margin="5,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource Brush_accent}" ToolTip="副窗格"
+                                               Visibility="{Binding IsSecondaryPane, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Grid.Column="2" Text="&#xE72E;" Style="{StaticResource Icon}"
+                                               FontSize="10" Margin="5,0,0,0" ToolTip="隐私标签页"
+                                               Foreground="{DynamicResource Brush_text_secondary}"
+                                               Visibility="{Binding IsPrivate, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Grid.Column="2" Text="&#xE840;" Style="{StaticResource Icon}"
+                                               FontSize="10" Margin="5,0,0,0" ToolTip="已固定"
+                                               Foreground="{DynamicResource Brush_text_secondary}"
+                                               Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Grid.Column="2" Text="&#xE74F;" Style="{StaticResource Icon}"
+                                               FontSize="10" Margin="5,0,0,0" ToolTip="已静音"
+                                               Foreground="{DynamicResource Brush_text_secondary}"
+                                               Visibility="{Binding IsMuted, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Grid.Column="3" Text="&#xE708;" Style="{StaticResource Icon}"
+                                               FontSize="10" Margin="5,0,0,0" ToolTip="已休眠，切回时重建页面"
+                                               Foreground="{DynamicResource Brush_text_secondary}"
+                                               Visibility="{Binding IsHibernated, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Grid.Column="3" Text="&#xE823;" Style="{StaticResource Icon}"
+                                               FontSize="10" Margin="5,0,0,0" ToolTip="页面可能已过期"
+                                               Foreground="{DynamicResource Brush_text_secondary}"
+                                               Visibility="{Binding IsStale, Converter={StaticResource BoolToVis}}" />
+
+                                    <Button x:Name="TabClose" Grid.Column="4" Style="{StaticResource TabCloseButton}"
+                                            Click="OnCloseTabClick" Tag="{Binding}" Focusable="False">
+                                        <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" />
+                                    </Button>
                                 </Grid>
                             </Border>
                             <DataTemplate.Triggers>
@@ -65,14 +151,15 @@
                                     <Setter TargetName="TabRoot" Property="Background" Value="{DynamicResource Brush_surface_panel}" />
                                     <Setter TargetName="TabTitle" Property="FontWeight" Value="SemiBold" />
                                     <Setter TargetName="TabClose" Property="Opacity" Value="1" />
-                                    <Setter TargetName="TabAccent" Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding IsPrivate}" Value="True">
-                                    <Setter TargetName="TabIcon" Property="Text" Value="&#xE72E;" />
-                                    <Setter TargetName="TabIcon" Property="Foreground" Value="{DynamicResource Brush_accent}" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding IsLoading}" Value="True">
                                     <Setter TargetName="TabTitle" Property="Opacity" Value="0.55" />
+                                </DataTrigger>
+                                <Trigger SourceName="TabRoot" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="TabClose" Property="Opacity" Value="1" />
+                                </Trigger>
+                                <DataTrigger Binding="{Binding IsPrivate}" Value="True">
+                                    <Setter TargetName="TabTitle" Property="FontStyle" Value="Italic" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
@@ -91,7 +178,7 @@
         </Grid>
 
         <!-- ── toolbar ───────────────────────────────────────────────────── -->
-        <Border Grid.Row="1" Background="{DynamicResource Brush_surface_panel}"
+        <Border x:Name="ToolbarRoot" Grid.Row="1" Background="{DynamicResource Brush_surface_panel}"
                 BorderBrush="{DynamicResource Brush_border}" BorderThickness="0,0,0,1" Padding="10,4,10,7">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -119,13 +206,15 @@
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
                         <Button x:Name="ShieldButton" Style="{StaticResource ChromeButton}" Padding="10,0"
-                                ToolTip="广告拦截" Click="OnShieldClick">
+                                ToolTip="广告与隐私拦截" Click="OnShieldClick">
                             <StackPanel Orientation="Horizontal">
                                 <Viewbox Width="14" Height="16" VerticalAlignment="Center">
                                     <Path x:Name="ShieldGlyph"
@@ -139,7 +228,15 @@
                             </StackPanel>
                         </Button>
 
-                        <Grid Grid.Column="1">
+                        <TextBlock x:Name="SecurityGlyph" Grid.Column="1" Text="&#xE72E;" Style="{StaticResource Icon}"
+                                   FontSize="11" Margin="2,0,4,0" ToolTip="连接状态"
+                                   Foreground="{DynamicResource Brush_text_secondary}" />
+
+                        <Grid Grid.Column="2">
+                            <TextBlock x:Name="AddressGhost" IsHitTestVisible="False" FontSize="13"
+                                       VerticalAlignment="Center" Margin="2,0,0,0"
+                                       Foreground="{DynamicResource Brush_text_secondary}"
+                                       TextTrimming="CharacterEllipsis" />
                             <TextBox x:Name="AddressBox" Style="{StaticResource PlainText}" FontSize="13"
                                      VerticalContentAlignment="Center" Padding="2,0"
                                      GotKeyboardFocus="OnAddressFocus" LostKeyboardFocus="OnAddressLostFocus"
@@ -150,21 +247,70 @@
                                        Foreground="{DynamicResource Brush_text_secondary}" />
                         </Grid>
 
-                        <Button x:Name="ReaderButton" Grid.Column="2" Style="{StaticResource ChromeButton}"
+                        <Button x:Name="ReaderButton" Grid.Column="3" Style="{StaticResource ChromeButton}"
                                 Padding="9,0" ToolTip="阅读模式 (F9)" Click="OnReaderClick">
                             <TextBlock x:Name="ReaderGlyph" Text="Aa" FontSize="13" FontWeight="SemiBold"
                                        VerticalAlignment="Center" />
                         </Button>
-                        <Button x:Name="StarButton" Grid.Column="3" Style="{StaticResource ChromeButton}"
-                                Padding="8,0" ToolTip="加入书签 (Ctrl+D)" Click="OnStarClick">
+                        <Button x:Name="StarButton" Grid.Column="4" Style="{StaticResource ChromeButton}"
+                                Padding="8,0" ToolTip="收藏此页 (Ctrl+D)" Click="OnStarClick">
                             <TextBlock x:Name="StarGlyph" Text="&#xE734;" Style="{StaticResource Icon}" FontSize="14" />
+                        </Button>
+                        <Button x:Name="DownloadsButton" Grid.Column="5" Style="{StaticResource ChromeButton}"
+                                Padding="8,0" ToolTip="下载 (Ctrl+J)" Click="OnDownloadsClick">
+                            <Grid>
+                                <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" FontSize="13" />
+                                <Border x:Name="DownloadBadge" Background="{DynamicResource Brush_accent}"
+                                        CornerRadius="7" MinWidth="14" Height="14" Padding="3,0"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-5,0"
+                                        Visibility="Collapsed">
+                                    <TextBlock x:Name="DownloadBadgeText" Text="0" FontSize="8.5" Foreground="White"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
                         </Button>
                     </Grid>
                 </Border>
 
-                <Button x:Name="MenuButton" Grid.Column="2" Style="{StaticResource ChromeButton}" ToolTip="菜单" Click="OnMenuClick">
-                    <TextBlock Text="&#xE700;" Style="{StaticResource Icon}" />
-                </Button>
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="SplitButton" Style="{StaticResource ChromeButton}"
+                            Padding="7" ToolTip="分屏 (Ctrl+Shift+D)" Click="OnSplitClick">
+                        <TextBlock x:Name="SplitGlyph" Text="&#xE89F;" Style="{StaticResource Icon}" FontSize="14" />
+                    </Button>
+                    <Button x:Name="SidebarButton" Style="{StaticResource ChromeButton}"
+                            Padding="7" ToolTip="侧边栏 (Ctrl+Shift+B)" Click="OnSidebarClick">
+                        <TextBlock x:Name="SidebarGlyph" Text="&#xE8A0;" Style="{StaticResource Icon}" FontSize="14" />
+                    </Button>
+                    <Button x:Name="ExtensionsButton" Style="{StaticResource ChromeButton}"
+                            Padding="6" ToolTip="扩展程序 (Ctrl+Shift+E)" Click="OnExtensionsMenu"
+                            AutomationProperties.Name="扩展程序">
+                        <Grid>
+                            <!-- A lettered tile instead of a font glyph: Segoe Fluent has no puzzle
+                                 codepoint that renders consistently on Windows 10 and 11. -->
+                            <Border Width="20" Height="20" CornerRadius="5"
+                                    BorderBrush="{DynamicResource Brush_border}" BorderThickness="1">
+                                <TextBlock Text="扩" FontSize="10.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Brush_text_primary}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="ExtensionsBadge" Width="6" Height="6" CornerRadius="3"
+                                    Background="{DynamicResource Brush_accent}" Visibility="Collapsed"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="ProfileButton" Style="{StaticResource ChromeButton}"
+                            Padding="6" ToolTip="个人资料" Click="OnProfileClick">
+                        <Border Width="22" Height="22" CornerRadius="11"
+                                Background="{DynamicResource Brush_accent_soft}">
+                            <TextBlock x:Name="ProfileGlyph" Text="默" FontSize="10.5" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Brush_accent}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Button>
+                    <Button x:Name="MenuButton" Style="{StaticResource ChromeButton}" ToolTip="菜单" Click="OnMenuClick">
+                        <TextBlock Text="&#xE700;" Style="{StaticResource Icon}" />
+                    </Button>
+                </StackPanel>
             </Grid>
         </Border>
 
@@ -173,19 +319,160 @@
 
         <!-- ── content ───────────────────────────────────────────────────── -->
         <Grid x:Name="ContentArea" Grid.Row="3" Background="{DynamicResource Brush_page_background}">
-            <Grid x:Name="WebHost" />
-            <local:StartPage x:Name="HomePage" Visibility="Collapsed" />
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-            <!-- Crash / hibernation notice; drawn only while the WebView is hidden, so no airspace clash. -->
-            <Border x:Name="CrashOverlay" Visibility="Collapsed" Background="{DynamicResource Brush_page_background}">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="420">
-                    <TextBlock Text="页面已停止响应" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                    <TextBlock Text="该标签页的渲染进程已结束。重新加载即可恢复。"
-                               Style="{StaticResource Meta}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,18" />
-                    <Button Content="重新加载" Style="{StaticResource GhostButton}" HorizontalAlignment="Center"
-                            Background="{DynamicResource Brush_accent}" Foreground="White" BorderThickness="0"
-                            Padding="18,7" Click="OnReloadCrashClick" />
-                </StackPanel>
+            <Grid x:Name="PanesRoot" Grid.Column="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="SplitterColumn" Width="Auto" />
+                    <ColumnDefinition x:Name="SecondaryColumn" Width="0" />
+                </Grid.ColumnDefinitions>
+
+                <Grid x:Name="ContentPane" Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border x:Name="PaneBar0" Grid.Row="0" Visibility="Collapsed" Height="26"
+                            Background="{DynamicResource Brush_surface_subtle}"
+                            BorderBrush="{DynamicResource Brush_border}" BorderThickness="0,0,0,1"
+                            Tag="0" MouseLeftButtonDown="OnPaneBarClick" Cursor="Hand">
+                        <Grid Margin="10,0">
+                            <TextBlock x:Name="PaneTitle0" Text="主窗格" FontSize="11.5"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <TextBlock Text="1" Style="{StaticResource Meta}" FontSize="10"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <Grid Grid.Row="1">
+                        <Grid x:Name="WebHost" />
+                        <local:StartPage x:Name="HomePage" Visibility="Collapsed" />
+
+                        <!-- Crash notice; drawn only while the WebView is hidden, so no airspace clash. -->
+                        <Border x:Name="CrashOverlay" Visibility="Collapsed" Background="{DynamicResource Brush_page_background}">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="420">
+                                <TextBlock Text="页面已停止响应" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                <TextBlock Text="该标签页的渲染进程已结束。重新加载即可恢复。"
+                                           Style="{StaticResource Meta}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,18" />
+                                <Button Content="重新加载" Style="{StaticResource GhostButton}" HorizontalAlignment="Center"
+                                        Background="{DynamicResource Brush_accent}" Foreground="White" BorderThickness="0"
+                                        Padding="18,7" Click="OnReloadCrashClick" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+
+                <GridSplitter x:Name="PaneSplitter" Grid.Column="1" Width="5" Visibility="Collapsed"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              Background="{DynamicResource Brush_border}" ResizeBehavior="PreviousAndNext" />
+
+                <Grid x:Name="SecondaryPane" Grid.Column="2" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border x:Name="PaneBar1" Grid.Row="0" Height="26"
+                            Background="{DynamicResource Brush_surface_subtle}"
+                            BorderBrush="{DynamicResource Brush_border}" BorderThickness="0,0,0,1"
+                            Tag="1" MouseLeftButtonDown="OnPaneBarClick" Cursor="Hand">
+                        <Grid Margin="10,0,4,0">
+                            <TextBlock x:Name="PaneTitle1" Text="副窗格" FontSize="11.5"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBlock Text="2" Style="{StaticResource Meta}" FontSize="10"
+                                           VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <Button Style="{StaticResource ChromeButton}" Padding="4" ToolTip="退出分屏"
+                                        Click="OnExitSplitClick">
+                                    <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Grid Grid.Row="1">
+                        <Grid x:Name="WebHost2" />
+                        <local:StartPage x:Name="HomePage2" Visibility="Collapsed" />
+                        <Border x:Name="CrashOverlay2" Visibility="Collapsed" Background="{DynamicResource Brush_page_background}">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="420">
+                                <TextBlock Text="页面已停止响应" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                <TextBlock Text="该标签页的渲染进程已结束。重新加载即可恢复。"
+                                           Style="{StaticResource Meta}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,18" />
+                                <Button Content="重新加载" Style="{StaticResource GhostButton}" HorizontalAlignment="Center"
+                                        Background="{DynamicResource Brush_accent}" Foreground="White" BorderThickness="0"
+                                        Padding="18,7" Click="OnReloadCrash2Click" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Grid>
+
+            <Border x:Name="SidebarPanel" Grid.Column="1" Width="304" Visibility="Collapsed"
+                    Background="{DynamicResource Brush_surface_panel}"
+                    BorderBrush="{DynamicResource Brush_border}" BorderThickness="1,0,0,0">
+                <Grid Margin="14,12,14,12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <TextBlock Text="侧边栏" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource ChromeButton}" HorizontalAlignment="Right" Padding="5"
+                                ToolTip="关闭" Click="OnSidebarClose">
+                            <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="11" />
+                        </Button>
+                    </Grid>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,8">
+                        <Button x:Name="SidebarBookmarksTab" Content="书签" Style="{StaticResource GhostButton}"
+                                Padding="8,3" FontSize="11" Click="OnSidebarBookmarks" />
+                        <Button x:Name="SidebarReadingTab" Content="稍后阅读" Style="{StaticResource GhostButton}"
+                                Padding="8,3" FontSize="11" Margin="6,0,0,0" Click="OnSidebarReading" />
+                        <Button x:Name="SidebarHistoryTab" Content="记录" Style="{StaticResource GhostButton}"
+                                Padding="8,3" FontSize="11" Margin="6,0,0,0" Click="OnSidebarHistory" />
+                    </StackPanel>
+                    <TextBox x:Name="SidebarSearch" Grid.Row="2" Style="{StaticResource PlainText}" FontSize="12"
+                             Padding="8,6" Background="{DynamicResource Brush_surface_subtle}"
+                             Margin="0,0,0,8" TextChanged="OnSidebarSearchChanged" />
+                    <ListBox x:Name="SidebarList" Grid.Row="3" SelectionChanged="OnSidebarSelection">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center">
+                                        <Border CornerRadius="4" Background="{Binding Glyph.SoftTint}" />
+                                        <TextBlock Text="{Binding Glyph.Letter}" FontSize="9" FontWeight="SemiBold"
+                                                   Foreground="{Binding Glyph.Tint}" HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                        <Image Source="{Binding Glyph.Icon}" Width="18" Height="18" />
+                                    </Grid>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Meta}" FontSize="10.5"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Style="{StaticResource ChromeButton}"
+                                            Padding="5" Tag="{Binding}" ToolTip="在新标签页打开"
+                                            PreviewMouseLeftButtonDown="OnSidebarNewTab">
+                                        <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="10" />
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="SidebarEmpty" Grid.Row="3" Text="没有内容" Style="{StaticResource Meta}"
+                               HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,20,0,0"
+                               Visibility="Collapsed" />
+                    <Button Grid.Row="4" Content="打开完整管理器" Style="{StaticResource GhostButton}"
+                            HorizontalAlignment="Left" Margin="0,8,0,0" Click="OnSidebarOpenManager" />
+                </Grid>
             </Border>
         </Grid>
 
@@ -195,7 +482,7 @@
                PlacementTarget="{Binding ElementName=ContentArea}" IsOpen="False">
             <Grid x:Name="OverlayRoot">
                 <Border Background="{DynamicResource Brush_scrim}" MouseLeftButtonDown="OnScrimClick" />
-                <Border x:Name="Sheet" Width="392" HorizontalAlignment="Right" Margin="0,12,12,12"
+                <Border x:Name="Sheet" Width="430" HorizontalAlignment="Right" Margin="0,12,12,12"
                         CornerRadius="14" Background="{DynamicResource Brush_surface_panel}"
                         BorderBrush="{DynamicResource Brush_border}" BorderThickness="1">
                     <Border.Effect>
@@ -215,32 +502,166 @@
                         </Grid>
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,0,20,20">
                             <Grid>
+                                <!-- settings -->
                                 <StackPanel x:Name="SettingsContent" Visibility="Collapsed">
-                                    <TextBlock Text="外观" Style="{StaticResource Meta}" />
-                                    <ComboBox x:Name="ThemeBox" Margin="0,6,0,16" SelectionChanged="OnThemeChanged">
-                                        <ComboBoxItem Content="跟随系统" />
-                                        <ComboBoxItem Content="浅色" />
+                                    <TextBlock Text="外观" Style="{StaticResource SectionHeader}" Margin="0,0,0,6" />
+                                    <TextBlock Text="主题" Style="{StaticResource Meta}" />
+                                    <ComboBox x:Name="ThemeBox" Margin="0,6,0,8" SelectionChanged="OnThemeChanged"
+                                              AutomationProperties.Name="主题">
+                                        <ComboBoxItem Content="浅色（默认）" />
                                         <ComboBoxItem Content="深色" />
+                                        <ComboBoxItem Content="跟随系统" />
                                     </ComboBox>
+                                    <TextBlock Text="新标签页背景" Style="{StaticResource Meta}" />
+                                    <ComboBox x:Name="WallpaperBox" Margin="0,6,0,6" SelectionChanged="OnWallpaperChanged"
+                                              AutomationProperties.Name="新标签页背景">
+                                        <ComboBoxItem Content="无背景（纯色）" />
+                                        <ComboBoxItem Content="品牌色渐变" />
+                                        <ComboBoxItem Content="本地图片…" />
+                                        <ComboBoxItem Content="必应每日壁纸" />
+                                    </ComboBox>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <TextBlock x:Name="WallpaperLabel" Style="{StaticResource Meta}"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="240" VerticalAlignment="Center" />
+                                        <Button x:Name="ChooseWallpaperButton" Content="选择图片" Style="{StaticResource GhostButton}"
+                                                Margin="8,0,0,0" Click="OnChooseWallpaper" />
+                                    </StackPanel>
+                                    <StackPanel x:Name="BingPanel" Visibility="Collapsed" Margin="0,4,0,4">
+                                        <Grid>
+                                            <TextBlock Text="必应壁纸归档" Style="{StaticResource Meta}" VerticalAlignment="Center" />
+                                            <Button Content="刷新归档" Style="{StaticResource GhostButton}" HorizontalAlignment="Right"
+                                                    Padding="8,3" FontSize="11" Click="OnRefreshBing" />
+                                        </Grid>
+                                        <ListBox x:Name="BingList" MaxHeight="180" Margin="0,6,0,0"
+                                                 SelectionChanged="OnBingSelection">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Title}" FontSize="12.5"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Meta}"
+                                                                   Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </StackPanel>
+                                    <TextBlock Text="新标签页右上角的「背景」入口可以随时更换壁纸；快捷访问在页面上右键即可编辑。"
+                                               Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,4" />
+                                    <Button Content="恢复默认快捷访问" Style="{StaticResource GhostButton}"
+                                            HorizontalAlignment="Left" Click="OnQuickSitesReset" />
 
+                                    <TextBlock Text="账号与云同步" Style="{StaticResource SectionHeader}" Margin="0,0,0,6" />
+                                    <TextBlock x:Name="AccountStatus" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="AccountMessage" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Foreground="{DynamicResource Brush_accent}"
+                                               Margin="0,0,0,2" />
+                                    <TextBlock x:Name="AccountBookmarkStatus" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,6" />
+                                    <TextBlock Text="邮箱" Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
+                                    <TextBox x:Name="AccountEmailBox" Style="{StaticResource PlainText}" FontSize="12.5"
+                                             Padding="9,7" Background="{DynamicResource Brush_surface_subtle}"
+                                             Margin="0,0,0,6" AutomationProperties.Name="账号邮箱" />
+                                    <TextBlock Text="密码" Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
+                                    <PasswordBox x:Name="AccountPasswordBox" Height="32" Padding="8,5" FontSize="12.5"
+                                                 Background="{DynamicResource Brush_surface_subtle}"
+                                                 BorderBrush="{DynamicResource Brush_border}" BorderThickness="1"
+                                                 Foreground="{DynamicResource Brush_text_primary}"
+                                                 Margin="0,0,0,6" AutomationProperties.Name="账号密码" />
+                                    <TextBlock Text="显示名称（注册时填写）" Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
+                                    <TextBox x:Name="AccountNameBox" Style="{StaticResource PlainText}" FontSize="12.5"
+                                             Padding="9,7" Background="{DynamicResource Brush_surface_subtle}"
+                                             Margin="0,0,0,6" AutomationProperties.Name="显示名称" />
+                                    <TextBlock Text="邮箱验证码（免密码登录）" Style="{StaticResource FieldLabel}" Margin="0,0,0,4" />
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="AccountCodeBox" Style="{StaticResource PlainText}" FontSize="12.5"
+                                                 Padding="9,7" Background="{DynamicResource Brush_surface_subtle}"
+                                                 AutomationProperties.Name="邮箱验证码" />
+                                        <Button Grid.Column="1" Content="发送验证码" Style="{StaticResource GhostButton}"
+                                                Margin="8,0,0,0" Click="OnSendOtp" />
+                                        <Button Grid.Column="2" Content="验证登录" Style="{StaticResource GhostButton}"
+                                                Margin="8,0,0,0" Click="OnVerifyOtp" />
+                                    </Grid>
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <Button Content="登录" Style="{StaticResource GhostButton}" Margin="0,0,6,6"
+                                                Click="OnAccountLogin" />
+                                        <Button Content="注册" Style="{StaticResource GhostButton}" Margin="0,0,6,6"
+                                                Click="OnAccountRegister" />
+                                        <Button Content="立即同步" Style="{StaticResource GhostButton}" Margin="0,0,6,6"
+                                                Click="OnAccountSync" />
+                                        <Button Content="退出登录" Style="{StaticResource GhostButton}" Margin="0,0,6,6"
+                                                Click="OnAccountLogout" />
+                                    </WrapPanel>
+                                    <TextBlock Text="登录后可跨设备同步广告拦截、白名单、快捷访问、搜索引擎、书签与扩展程序启用状态。"
+                                               Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="ExtensionSyncStatus" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,4" Text="扩展同步：未登录" />
+
+                                    <TextBlock Text="常规与搜索" Style="{StaticResource SectionHeader}" Margin="0,0,0,6" />
                                     <TextBlock Text="默认搜索引擎" Style="{StaticResource Meta}" />
-                                    <ComboBox x:Name="EngineBox" Margin="0,6,0,16" SelectionChanged="OnEngineChanged">
+                                    <ComboBox x:Name="EngineBox" Margin="0,6,0,8" SelectionChanged="OnEngineChanged">
                                         <ComboBoxItem Content="Bing" />
                                         <ComboBoxItem Content="百度" />
                                         <ComboBoxItem Content="Google" />
                                         <ComboBoxItem Content="DuckDuckGo" />
                                     </ComboBox>
+                                    <CheckBox x:Name="AddressSuggestionsBox" Content="地址栏显示历史与书签建议"
+                                              Margin="0,4,0,6" Click="OnAddressSuggestionsToggle" />
+                                    <CheckBox x:Name="QuickSitesBox" Content="新标签页显示快捷访问与收藏"
+                                              Margin="0,2,0,6" Click="OnQuickSitesToggle" />
+                                    <CheckBox x:Name="RestoreSessionBox" Content="启动时恢复上次打开的标签页"
+                                              Margin="0,2,0,4" Click="OnRestoreSessionToggle" />
 
-                                    <TextBlock Text="隐私与性能" Style="{StaticResource Meta}" />
-                                    <CheckBox x:Name="BlockBox" Content="拦截广告与跟踪请求" Margin="0,8,0,10"
+                                    <TextBlock Text="隐私与安全" Style="{StaticResource SectionHeader}" />
+                                    <CheckBox x:Name="BlockBox" Content="拦截广告与跟踪请求" Margin="0,2,0,6"
                                               Click="OnBlockToggle" />
-                                    <TextBlock Text="同时保持活动的标签页" Style="{StaticResource Meta}" Margin="0,4,0,0" />
-                                    <ComboBox x:Name="BudgetBox" Margin="0,6,0,4" SelectionChanged="OnBudgetChanged" />
-                                    <TextBlock Text="超出数量的标签页会休眠，切换回来时重新加载。"
-                                               Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,16" />
+                                    <CheckBox x:Name="CleanupBox" Content="净化页面元素（Cookie 横幅、浮层）"
+                                              Margin="0,2,0,6" Click="OnCleanupToggle" />
+                                    <TextBlock Text="跟踪防护级别" Style="{StaticResource Meta}" />
+                                    <ComboBox x:Name="TrackingBox" Margin="0,6,0,6" SelectionChanged="OnTrackingChanged">
+                                        <ComboBoxItem Content="关闭" />
+                                        <ComboBoxItem Content="基本" />
+                                        <ComboBoxItem Content="平衡（推荐）" />
+                                        <ComboBoxItem Content="严格" />
+                                    </ComboBox>
+                                    <CheckBox x:Name="SecureConnectionsBox" Content="HTTPS 优先（不可用时回退 HTTP）"
+                                              Margin="0,2,0,6" Click="OnSecureConnectionsToggle" />
+                                    <CheckBox x:Name="DoNotTrackBox" Content="发送「请勿跟踪」请求头"
+                                              Margin="0,2,0,6" Click="OnDoNotTrackToggle" />
+                                    <CheckBox x:Name="AutofillBox" Content="自动填充表单并保存密码（WebView2 内置）"
+                                              Margin="0,2,0,6" Click="OnAutofillToggle" />
+                                    <CheckBox x:Name="ClearOnExitBox" Content="退出时清除 Cookie、缓存与站点设置"
+                                              Margin="0,2,0,4" Click="OnClearOnExitToggle" />
 
-                                    <TextBlock Text="阅读模式" Style="{StaticResource Meta}" Margin="0,4,0,0" />
-                                    <Grid Margin="0,6,0,16">
+                                    <TextBlock Text="个人资料" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock Text="当前资料（新建标签页生效）" Style="{StaticResource Meta}" />
+                                    <ComboBox x:Name="SettingsProfileBox" Margin="0,6,0,8"
+                                              SelectionChanged="OnSettingsProfileChanged" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <Button Content="新建个人资料" Style="{StaticResource GhostButton}"
+                                                Click="OnCreateProfile" />
+                                        <Button x:Name="RemoveProfileButton" Content="移除当前资料"
+                                                Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                                Click="OnRemoveProfile" />
+                                    </StackPanel>
+                                    <TextBlock Text="每个资料拥有独立的 Cookie、缓存与登录态；书签和浏览记录仍共享。切换资料后，已打开的标签页保持原资料。"
+                                               Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,4" />
+
+                                    <TextBlock Text="标签与内存" Style="{StaticResource SectionHeader}" />                                    <TextBlock x:Name="MemoryStateText" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,8" />
+                                    <CheckBox x:Name="MemorySaverBox" Content="自动冻结后台标签以节省内存（会牺牲切换体验）"
+                                              Margin="0,2,0,8" Click="OnMemorySaverToggle" />
+                                    <TextBlock Text="常驻页面上限（仅在内存节省模式下生效）" Style="{StaticResource Meta}" />
+                                    <ComboBox x:Name="BudgetBox" Margin="0,6,0,4" SelectionChanged="OnBudgetChanged" />
+
+                                    <TextBlock Text="阅读模式" Style="{StaticResource SectionHeader}" />
+                                    <Grid Margin="0,0,0,4">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
@@ -252,54 +673,154 @@
                                         <TextBlock x:Name="ReaderSizeText" Grid.Column="1" VerticalAlignment="Center"
                                                    Margin="10,0" FontSize="13" />
                                         <Button Grid.Column="2" Content="A+" Style="{StaticResource GhostButton}" Click="OnReaderGrow" />
-                                        <StackPanel Grid.Column="4" Orientation="Horizontal">
-                                            <ComboBox x:Name="PaperBox" SelectionChanged="OnPaperChanged" MinWidth="96">
-                                                <ComboBoxItem Content="白色" />
-                                                <ComboBoxItem Content="米色" />
-                                                <ComboBoxItem Content="夜间" />
-                                            </ComboBox>
-                                        </StackPanel>
+                                        <ComboBox x:Name="PaperBox" Grid.Column="4" SelectionChanged="OnPaperChanged" MinWidth="96">
+                                            <ComboBoxItem Content="白色" />
+                                            <ComboBoxItem Content="米色" />
+                                            <ComboBoxItem Content="夜间" />
+                                        </ComboBox>
                                     </Grid>
 
-                                    <TextBlock Text="站点白名单（不拦截请求）" Style="{StaticResource Meta}" />
-                                    <ListBox x:Name="AllowList" MaxHeight="140" Margin="0,6,0,6" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                                    <TextBlock Text="站点例外与权限" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock Text="广告拦截白名单（精确域名）" Style="{StaticResource Meta}" />
+                                    <ListBox x:Name="AllowList" MaxHeight="120" Margin="0,6,0,6" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <Button Content="移除所选" Style="{StaticResource GhostButton}" Click="OnRemoveAllowHost" />
                                         <Button Content="清空" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
                                                 Click="OnClearAllowHosts" />
                                     </StackPanel>
+                                    <Button Content="清除所有站点权限" Style="{StaticResource GhostButton}"
+                                            HorizontalAlignment="Left" Click="OnClearPermissions" />
 
-                                    <TextBlock Text="数据" Style="{StaticResource Meta}" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,16">
-                                        <Button Content="清除浏览记录" Style="{StaticResource GhostButton}" Click="OnClearHistory" />
-                                        <Button Content="清除站点权限" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
-                                                Click="OnClearPermissions" />
+                                    <TextBlock Text="扩展程序" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock x:Name="ExtensionsSummary" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,6" />
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <Button Content="扩展程序管理器…" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,6,6" Click="OnOpenExtensionManager" />
+                                        <Button Content="加载扩展…" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,6,6" Click="OnAddExtension" />
+                                        <Button Content="安装扩展包…" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,6,6" Click="OnInstallExtensionPackage" />
+                                    </WrapPanel>
+                                    <TextBlock Text="支持 Chrome/Edge 解压扩展（manifest.json，MV2/MV3）与 .zip/.crx 扩展包；扩展按个人资料隔离，启用状态与已安装列表会随账号同步。"
+                                               Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,4" />
+
+                                    <TextBlock Text="更新" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock x:Name="UpdateStatus" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,6" />
+                                    <TextBlock x:Name="UpdateSourceText" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,6" />
+                                    <CheckBox x:Name="AutoUpdateBox" Content="启动时检查更新"
+                                              Margin="0,0,0,6" Click="OnAutoUpdateToggle" />
+                                    <Button Content="检查更新" Style="{StaticResource GhostButton}"
+                                            HorizontalAlignment="Left" Click="OnCheckUpdate" />
+
+                                    <TextBlock Text="系统集成" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock x:Name="DefaultBrowserStatus" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,6" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <Button Content="设为默认浏览器" Style="{StaticResource GhostButton}"
+                                                Click="OnSetDefaultBrowser" />
+                                        <Button Content="取消注册" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                                Click="OnUnregisterDefaultBrowser" />
                                     </StackPanel>
+                                    <TextBlock Text="Windows 10/11 会打开系统「默认应用」设置，需要你确认一次；本应用只写入当前用户的注册信息。"
+                                               Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,4" />
 
-                                    <TextBlock x:Name="AboutText" Style="{StaticResource Meta}" TextWrapping="Wrap" />
+                                    <TextBlock Text="数据" Style="{StaticResource SectionHeader}" />
+                                    <WrapPanel Margin="0,0,0,8">
+                                        <Button Content="清除浏览记录" Style="{StaticResource GhostButton}" Margin="0,0,8,8"
+                                                Click="OnClearHistory" />
+                                        <Button Content="清除 Cookie 与缓存" Style="{StaticResource GhostButton}" Margin="0,0,8,8"
+                                                Click="OnClearSiteData" />
+                                        <Button Content="打开下载文件夹" Style="{StaticResource GhostButton}" Margin="0,0,8,8"
+                                                Click="OnOpenDownloadsFolder" />
+                                    </WrapPanel>
+
+                                    <TextBlock x:Name="AboutText" Style="{StaticResource Meta}" TextWrapping="Wrap"
+                                               Margin="0,8,0,0" />
                                 </StackPanel>
 
+                                <!-- library -->
                                 <StackPanel x:Name="LibraryContent" Visibility="Collapsed">
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                         <Button x:Name="BookmarksTab" Content="书签" Style="{StaticResource GhostButton}" Click="OnShowBookmarks" />
                                         <Button x:Name="HistoryTab" Content="浏览记录" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Click="OnShowHistory" />
-                                        <Button Content="清除记录" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Click="OnClearHistory" />
+                                        <Button x:Name="ReadingTab" Content="稍后阅读" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Click="OnShowReading" />
                                     </StackPanel>
-                                    <ListBox x:Name="LibraryList" SelectionChanged="OnLibrarySelection">
+
+                                    <Grid Margin="0,0,0,8">
+                                        <TextBox x:Name="LibrarySearch" Style="{StaticResource PlainText}" FontSize="12.5"
+                                                 Padding="10,7" Background="{DynamicResource Brush_surface_subtle}"
+                                                 TextChanged="OnLibrarySearchChanged" AutomationProperties.Name="搜索书签或历史" />
+                                        <TextBlock x:Name="LibrarySearchHint" Text="搜索书签或浏览记录" IsHitTestVisible="False"
+                                                   Style="{StaticResource Meta}" Margin="11,0,0,0" VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <StackPanel x:Name="BookmarkTools" Orientation="Horizontal" Margin="0,0,0,8">
+                                        <ComboBox x:Name="FolderFilter" MinWidth="140" SelectionChanged="OnFolderFilterChanged" />
+                                        <Button Content="新建文件夹" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                                Click="OnCreateFolder" />
+                                        <Button Content="重命名" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                                Click="OnRenameFolder" />
+                                        <Button Content="删除文件夹" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                                Click="OnDeleteFolder" />
+                                    </StackPanel>
+                                    <CheckBox x:Name="FavoritesOnlyBox" Content="只看主页收藏" Margin="0,0,0,8"
+                                              Click="OnFavoritesOnlyChanged" />
+
+                                    <StackPanel x:Name="ReadingTools" Orientation="Horizontal" Margin="0,0,0,8"
+                                                Visibility="Collapsed">
+                                        <Button Content="全部标为已读" Style="{StaticResource GhostButton}"
+                                                Click="OnMarkAllReadingRead" />
+                                        <Button Content="清空稍后阅读" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                                Click="OnClearReading" />
+                                    </StackPanel>
+
+                                    <ListBox x:Name="LibraryList" SelectionChanged="OnLibrarySelection"
+                                             MouseDoubleClick="OnLibraryDoubleClick">
+                                        <ListBox.GroupStyle>
+                                            <GroupStyle>
+                                                <GroupStyle.HeaderTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource Brush_text_secondary}"
+                                                                   Margin="4,10,0,4" />
+                                                    </DataTemplate>
+                                                </GroupStyle.HeaderTemplate>
+                                            </GroupStyle>
+                                        </ListBox.GroupStyle>
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <StackPanel>
+                                                    <Grid Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                        <Border CornerRadius="5" Background="{Binding Glyph.SoftTint}" />
+                                                        <TextBlock Text="{Binding Glyph.Letter}" FontSize="10.5" FontWeight="SemiBold"
+                                                                   Foreground="{Binding Glyph.Tint}" HorizontalAlignment="Center"
+                                                                   VerticalAlignment="Center" />
+                                                        <Image Source="{Binding Glyph.Icon}" Width="20" Height="20" />
+                                                    </Grid>
+                                                    <StackPanel Grid.Column="1">
                                                         <TextBlock Text="{Binding Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock Text="{Binding Detail}" Style="{StaticResource Meta}"
                                                                    TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                                                     </StackPanel>
-                                                    <Button Grid.Column="1" Content="移除" Style="{StaticResource GhostButton}"
-                                                            Padding="8,3" FontSize="11" Tag="{Binding}" Click="OnRemoveLibraryRow" />
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                                        <Button Content="打开" Style="{StaticResource GhostButton}"
+                                                                Padding="8,3" FontSize="11" Tag="{Binding}" Click="OnOpenLibraryRow" />
+                                                        <Button x:Name="EditRowButton" Content="编辑" Style="{StaticResource GhostButton}"
+                                                                Padding="8,3" FontSize="11" Margin="6,0,0,0" Tag="{Binding}"
+                                                                Click="OnEditLibraryRow"
+                                                                Visibility="{Binding IsBookmark, Converter={StaticResource BoolToVis}}" />
+                                                        <Button Content="移除" Style="{StaticResource GhostButton}"
+                                                                Padding="8,3" FontSize="11" Margin="6,0,0,0" Tag="{Binding}"
+                                                                Click="OnRemoveLibraryRow" />
+                                                    </StackPanel>
                                                 </Grid>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
@@ -308,23 +829,166 @@
                                                HorizontalAlignment="Center" Margin="0,28,0,0" Visibility="Collapsed" />
                                 </StackPanel>
 
+                                <!-- downloads -->
                                 <StackPanel x:Name="DownloadsContent" Visibility="Collapsed">
-                                    <Button Content="打开下载文件夹" Style="{StaticResource GhostButton}"
-                                            HorizontalAlignment="Left" Click="OnOpenDownloadsFolder" Margin="0,0,0,12" />
-                                    <ListBox x:Name="DownloadsList">
-                                        <ListBox.ItemTemplate>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                        <Button Content="打开下载文件夹" Style="{StaticResource GhostButton}"
+                                                Click="OnOpenDownloadsFolder" />
+                                        <Button Content="清除已完成" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                                Click="OnClearDownloads" />
+                                    </StackPanel>
+                                    <ItemsControl x:Name="DownloadsList">
+                                        <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding Name}" FontSize="13" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding State}" Style="{StaticResource Meta}" Margin="0,2,0,4" />
-                                                    <ProgressBar Height="3" Value="{Binding Progress}" Maximum="1"
-                                                                 Foreground="{DynamicResource Brush_accent}" Background="{DynamicResource Brush_surface_subtle}" />
-                                                </StackPanel>
+                                                <Border Background="{DynamicResource Brush_surface_subtle}" CornerRadius="9"
+                                                        Padding="12,10" Margin="0,0,0,8">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Meta}"
+                                                                   TextTrimming="CharacterEllipsis" Margin="0,2,0,6" />
+                                                        <ProgressBar Height="3" Value="{Binding Progress, Mode=OneWay}" Maximum="1" Margin="0,0,0,6"
+                                                                     Foreground="{DynamicResource Brush_accent}"
+                                                                     Background="{DynamicResource Brush_border}" />
+                                                        <Grid>
+                                                            <TextBlock Text="{Binding State}" Style="{StaticResource Meta}"
+                                                                       VerticalAlignment="Center" />
+                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                                <Button Content="暂停" Style="{StaticResource GhostButton}" Padding="8,3"
+                                                                        FontSize="11" Tag="{Binding}" Click="OnPauseDownload"
+                                                                        Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}" />
+                                                                <Button Content="继续" Style="{StaticResource GhostButton}" Padding="8,3"
+                                                                        FontSize="11" Tag="{Binding}" Click="OnResumeDownload"
+                                                                        Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}" />
+                                                                <Button Content="取消" Style="{StaticResource GhostButton}" Padding="8,3"
+                                                                        FontSize="11" Tag="{Binding}" Click="OnCancelDownload"
+                                                                        Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}" />
+                                                                <Button Content="打开" Style="{StaticResource GhostButton}" Padding="8,3"
+                                                                        FontSize="11" Tag="{Binding}" Click="OnOpenDownload"
+                                                                        Visibility="{Binding CanOpen, Converter={StaticResource BoolToVis}}" />
+                                                                <Button Content="文件夹" Style="{StaticResource GhostButton}" Padding="8,3"
+                                                                        FontSize="11" Margin="6,0,0,0" Tag="{Binding}" Click="OnShowDownloadInFolder" />
+                                                                <Button Content="移除" Style="{StaticResource GhostButton}" Padding="8,3"
+                                                                        FontSize="11" Margin="6,0,0,0" Tag="{Binding}" Click="OnRemoveDownload" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
                                             </DataTemplate>
-                                        </ListBox.ItemTemplate>
-                                    </ListBox>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                     <TextBlock x:Name="DownloadsEmpty" Text="还没有下载" Style="{StaticResource Meta}"
                                                HorizontalAlignment="Center" Margin="0,28,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+
+                                <!-- extensions (Chrome-style manager) -->
+                                <StackPanel x:Name="ExtensionsContent" Visibility="Collapsed">
+                                    <TextBlock x:Name="ExtensionsSummaryText" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="ExtensionSyncLine" Style="{StaticResource Meta}"
+                                               TextWrapping="Wrap" Margin="0,0,0,10" Text="扩展同步：未登录" />
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <Button Content="加载已解压的扩展…" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,6" Click="OnAddExtension" />
+                                        <Button Content="安装扩展包 (.zip/.crx)…" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,6" Click="OnInstallExtensionPackage" />
+                                        <Button Content="导入用户脚本 (.user.js)…" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,6" Click="OnImportUserScript" />
+                                        <Button Content="从 Chrome/Edge 导入…" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,6" Click="OnImportChromeExtensions" />
+                                        <Button Content="打开扩展目录" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,6" Click="OnOpenExtensionsFolder" />
+                                    </WrapPanel>
+
+                                    <ItemsControl x:Name="ExtensionList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource Brush_surface_subtle}" CornerRadius="10"
+                                                        BorderBrush="{DynamicResource Brush_border}" BorderThickness="1"
+                                                        Padding="12,10" Margin="0,0,0,8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid Width="36" Height="36" VerticalAlignment="Top">
+                                                            <Border CornerRadius="9"
+                                                                    Background="{DynamicResource Brush_accent_soft}" />
+                                                            <TextBlock Text="{Binding Initial}" FontSize="15" FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource Brush_accent}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            <Image Source="{Binding Icon}" Width="36" Height="36" />
+                                                        </Grid>
+                                                        <StackPanel Grid.Column="1" Margin="10,0,8,0">
+                                                            <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Meta}"
+                                                                       FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Description}" Style="{StaticResource Meta}"
+                                                                       FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0"
+                                                                       Visibility="{Binding HasDescription, Converter={StaticResource BoolToVis}}" />
+                                                            <TextBlock Text="{Binding LastError}" FontSize="11"
+                                                                       Foreground="{DynamicResource Brush_danger}" TextWrapping="Wrap"
+                                                                       Margin="0,4,0,0"
+                                                                       Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                                                            <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                                                                <Button Content="详情" Style="{StaticResource GhostButton}"
+                                                                        Padding="9,2" FontSize="11" Tag="{Binding}"
+                                                                        Click="OnExtensionDetails" />
+                                                                <Button Content="重新加载" Style="{StaticResource GhostButton}"
+                                                                        Padding="9,2" FontSize="11" Margin="6,0,0,0" Tag="{Binding}"
+                                                                        Click="OnReloadExtension"
+                                                                        Visibility="{Binding CanToggle, Converter={StaticResource BoolToVis}}" />
+                                                                <Button Content="移除" Style="{StaticResource GhostButton}"
+                                                                        Padding="9,2" FontSize="11" Margin="6,0,0,0" Tag="{Binding}"
+                                                                        Foreground="{DynamicResource Brush_danger}"
+                                                                        Click="OnRemoveExtension"
+                                                                        Visibility="{Binding CanToggle, Converter={StaticResource BoolToVis}}" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                        <CheckBox Grid.Column="2" IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                                                  Tag="{Binding}" Click="OnExtensionToggle"
+                                                                  VerticalAlignment="Top" ToolTip="启用 / 停用"
+                                                                  Visibility="{Binding CanToggle, Converter={StaticResource BoolToVis}}" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock x:Name="ExtensionsEmpty" Style="{StaticResource Meta}" TextWrapping="Wrap"
+                                               Visibility="Collapsed" Margin="0,8,0,0"
+                                               Text="尚未安装扩展。加载已解压的 Chrome/Edge 扩展，或安装 .zip/.crx 扩展包。" />
+
+                                    <Border x:Name="ExtensionDetailPanel" Visibility="Collapsed"
+                                            Background="{DynamicResource Brush_surface_panel}"
+                                            BorderBrush="{DynamicResource Brush_accent}" BorderThickness="1"
+                                            CornerRadius="10" Padding="12" Margin="0,6,0,0">
+                                        <StackPanel>
+                                            <Grid>
+                                                <TextBlock x:Name="ExtensionDetailTitle" FontSize="13.5" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" Margin="0,0,26,0" />
+                                                <Button Style="{StaticResource ChromeButton}" HorizontalAlignment="Right"
+                                                        Padding="4" Click="OnCloseExtensionDetails" ToolTip="关闭详情">
+                                                    <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" />
+                                                </Button>
+                                            </Grid>
+                                            <TextBlock x:Name="ExtensionDetailMeta" Style="{StaticResource Meta}"
+                                                       Margin="0,4,0,8" TextWrapping="Wrap" />
+                                            <TextBlock Text="权限" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                            <TextBlock x:Name="ExtensionDetailPermissions" Style="{StaticResource Meta}"
+                                                       TextWrapping="Wrap" Margin="0,0,0,8" />
+                                            <TextBlock Text="网站访问" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                            <TextBlock x:Name="ExtensionDetailAccess" Style="{StaticResource Meta}"
+                                                       TextWrapping="Wrap" Margin="0,0,0,8" />
+                                            <TextBlock x:Name="ExtensionDetailFolder" Style="{StaticResource Meta}"
+                                                       FontSize="10" TextWrapping="Wrap" />
+                                            <TextBlock Text="扩展由 WebView2 运行时加载，在隐私标签页中同样生效；启用状态会按扩展同步到其他设备。"
+                                                       Style="{StaticResource Meta}" FontSize="10" TextWrapping="Wrap"
+                                                       Margin="0,6,0,0" />
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </Grid>
                         </ScrollViewer>
@@ -334,62 +998,70 @@
         </Popup>
 
         <Popup x:Name="MenuPopup" AllowsTransparency="True" StaysOpen="False" Placement="Bottom"
-               PlacementTarget="{Binding ElementName=MenuButton}" HorizontalOffset="-248" VerticalOffset="6">
-            <Border Width="280" CornerRadius="12" Background="{DynamicResource Brush_surface_panel}"
+               PlacementTarget="{Binding ElementName=MenuButton}" HorizontalOffset="-256" VerticalOffset="6">
+            <Border Width="288" CornerRadius="12" Background="{DynamicResource Brush_surface_panel}"
                     BorderBrush="{DynamicResource Brush_border}" BorderThickness="1" Padding="6">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.24" Direction="270" />
                 </Border.Effect>
                 <StackPanel>
                     <Button Style="{StaticResource MenuRow}" Click="OnNewTabMenu">
-                        <Grid>
-                            <TextBlock Text="新建标签页" />
-                            <TextBlock Text="Ctrl+T" Style="{StaticResource Meta}" HorizontalAlignment="Right" />
-                        </Grid>
+                        <Grid><TextBlock Text="新建标签页" /><TextBlock Text="Ctrl+T" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
                     </Button>
                     <Button Style="{StaticResource MenuRow}" Click="OnNewPrivateTabMenu">
-                        <Grid>
-                            <TextBlock Text="新建隐私标签页" />
-                            <TextBlock Text="Ctrl+Shift+N" Style="{StaticResource Meta}" HorizontalAlignment="Right" />
-                        </Grid>
+                        <Grid><TextBlock Text="新建隐私标签页" /><TextBlock Text="Ctrl+Shift+N" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
+                    </Button>
+                    <Button x:Name="ReopenMenuRow" Style="{StaticResource MenuRow}" Click="OnReopenClosedMenu">
+                        <Grid><TextBlock Text="恢复关闭的标签页" /><TextBlock Text="Ctrl+Shift+T" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
                     </Button>
                     <Separator Margin="8,4" Background="{DynamicResource Brush_border}" />
                     <Button x:Name="ReaderMenuRow" Style="{StaticResource MenuRow}" Click="OnReaderMenu">
-                        <Grid>
-                            <TextBlock x:Name="ReaderMenuText" Text="进入阅读模式" />
-                            <TextBlock Text="F9" Style="{StaticResource Meta}" HorizontalAlignment="Right" />
-                        </Grid>
+                        <Grid><TextBlock x:Name="ReaderMenuText" Text="进入阅读模式" /><TextBlock Text="F9" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
                     </Button>
                     <Button x:Name="DesktopMenuRow" Style="{StaticResource MenuRow}" Click="OnDesktopMenu">
-                        <Grid>
-                            <TextBlock x:Name="DesktopMenuText" Text="请求桌面版网站" />
-                        </Grid>
+                        <Grid><TextBlock x:Name="DesktopMenuText" Text="请求桌面版网站" /></Grid>
+                    </Button>
+                    <Button Style="{StaticResource MenuRow}" Click="OnSaveReadingMenu">
+                        <Grid><TextBlock Text="保存到稍后阅读" /><TextBlock Text="Ctrl+Shift+S" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
                     </Button>
                     <Button Style="{StaticResource MenuRow}" Click="OnFindMenu">
-                        <Grid>
-                            <TextBlock Text="在页内查找" />
-                            <TextBlock Text="Ctrl+F" Style="{StaticResource Meta}" HorizontalAlignment="Right" />
-                        </Grid>
+                        <Grid><TextBlock Text="在页内查找" /><TextBlock Text="Ctrl+F" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
+                    </Button>
+                    <Button Style="{StaticResource MenuRow}" Click="OnSplitMenu">
+                        <Grid><TextBlock x:Name="SplitMenuText" Text="切换分屏" /><TextBlock Text="Ctrl+Shift+D" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
+                    </Button>
+                    <Button Style="{StaticResource MenuRow}" Click="OnPrintMenu">
+                        <Grid><TextBlock Text="打印" /><TextBlock Text="Ctrl+P" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
+                    </Button>
+                    <Button Style="{StaticResource MenuRow}" Click="OnFullScreenMenu">
+                        <Grid><TextBlock x:Name="FullScreenMenuText" Text="全屏" /><TextBlock Text="F11" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
+                    </Button>
+                    <Button Style="{StaticResource MenuRow}" Click="OnExtensionsMenu">
+                        <Grid><TextBlock Text="扩展程序" /><TextBlock Text="Ctrl+Shift+E" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
+                    </Button>
+                    <Separator Margin="8,4" Background="{DynamicResource Brush_border}" />
+                    <Grid Margin="8,2,8,4">
+                        <TextBlock Text="页面缩放" Style="{StaticResource Meta}" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="−" Style="{StaticResource GhostButton}" Padding="9,2" Click="OnZoomOut" />
+                            <TextBlock x:Name="ZoomMenuLabel" Text="100%" FontSize="12" VerticalAlignment="Center"
+                                       Margin="8,0" MinWidth="40" TextAlignment="Center" />
+                            <Button Content="+" Style="{StaticResource GhostButton}" Padding="9,2" Click="OnZoomIn" />
+                        </StackPanel>
+                    </Grid>
+                    <Button Style="{StaticResource MenuRow}" Click="OnZoomReset">
+                        <Grid><TextBlock Text="重置本站缩放" /><TextBlock Text="Ctrl+0" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
                     </Button>
                     <Separator Margin="8,4" Background="{DynamicResource Brush_border}" />
                     <Button Style="{StaticResource MenuRow}" Click="OnLibraryMenu">
-                        <Grid>
-                            <TextBlock Text="书签与浏览记录" />
-                            <TextBlock Text="Ctrl+H" Style="{StaticResource Meta}" HorizontalAlignment="Right" />
-                        </Grid>
+                        <Grid><TextBlock Text="书签与浏览记录" /><TextBlock Text="Ctrl+H" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
                     </Button>
                     <Button Style="{StaticResource MenuRow}" Click="OnDownloadsMenu">
-                        <Grid>
-                            <TextBlock Text="下载" />
-                            <TextBlock Text="Ctrl+J" Style="{StaticResource Meta}" HorizontalAlignment="Right" />
-                        </Grid>
+                        <Grid><TextBlock Text="下载" /><TextBlock Text="Ctrl+J" Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
                     </Button>
                     <Separator Margin="8,4" Background="{DynamicResource Brush_border}" />
                     <Button Style="{StaticResource MenuRow}" Click="OnSettingsMenu">
-                        <Grid>
-                            <TextBlock Text="设置" />
-                            <TextBlock Text="Ctrl+," Style="{StaticResource Meta}" HorizontalAlignment="Right" />
-                        </Grid>
+                        <Grid><TextBlock Text="设置" /><TextBlock Text="Ctrl+," Style="{StaticResource Meta}" HorizontalAlignment="Right" /></Grid>
                     </Button>
                 </StackPanel>
             </Border>
@@ -397,18 +1069,94 @@
 
         <Popup x:Name="SitePopup" AllowsTransparency="True" StaysOpen="False" Placement="Bottom"
                PlacementTarget="{Binding ElementName=ShieldButton}" HorizontalOffset="-8" VerticalOffset="6">
+            <Border Width="320" CornerRadius="12" Background="{DynamicResource Brush_surface_panel}"
+                    BorderBrush="{DynamicResource Brush_border}" BorderThickness="1" Padding="16">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.24" Direction="270" />
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="广告与隐私拦截" FontSize="14" FontWeight="SemiBold" />
+                    <TextBlock x:Name="SiteHostText" Style="{StaticResource Meta}" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="SiteSecureText" Style="{StaticResource Meta}" Margin="0,0,0,6" />
+                    <TextBlock x:Name="SiteBlockedText" FontSize="12.5" Margin="0,0,0,10" />
+                    <CheckBox x:Name="AllowSiteBox" Content="在此站点停用拦截" Click="OnAllowSiteToggle" />
+                    <Grid Margin="0,12,0,0">
+                        <TextBlock Text="页面缩放" Style="{StaticResource Meta}" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="−" Style="{StaticResource GhostButton}" Padding="9,2" Click="OnZoomOut" />
+                            <TextBlock x:Name="SiteZoomText" Text="100%" FontSize="12" VerticalAlignment="Center"
+                                       Margin="8,0" MinWidth="40" TextAlignment="Center" />
+                            <Button Content="+" Style="{StaticResource GhostButton}" Padding="9,2" Click="OnZoomIn" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="SitePermissionsText" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,10,0,0" />
+                    <TextBlock Text="白名单按精确域名生效，重启后保留。" Style="{StaticResource Meta}"
+                               TextWrapping="Wrap" Margin="0,8,0,0" />
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <Popup x:Name="ProfilePopup" AllowsTransparency="True" StaysOpen="False" Placement="Bottom"
+               PlacementTarget="{Binding ElementName=ProfileButton}" HorizontalOffset="-220" VerticalOffset="6">
             <Border Width="300" CornerRadius="12" Background="{DynamicResource Brush_surface_panel}"
                     BorderBrush="{DynamicResource Brush_border}" BorderThickness="1" Padding="16">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.24" Direction="270" />
                 </Border.Effect>
                 <StackPanel>
-                    <TextBlock Text="广告与跟踪拦截" FontSize="14" FontWeight="SemiBold" />
-                    <TextBlock x:Name="SiteHostText" Style="{StaticResource Meta}" Margin="0,4,0,10" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="SiteBlockedText" FontSize="12.5" Margin="0,0,0,12" />
-                    <CheckBox x:Name="AllowSiteBox" Content="在此站点停用拦截" Click="OnAllowSiteToggle" />
-                    <TextBlock Text="白名单按精确域名生效，重启后保留。" Style="{StaticResource Meta}"
-                               TextWrapping="Wrap" Margin="0,10,0,0" />
+                    <TextBlock Text="个人资料" FontSize="14" FontWeight="SemiBold" />
+                    <TextBlock Text="每个资料拥有独立的 Cookie、缓存与登录态；切换后新建标签页生效。"
+                               Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,10" />
+                    <ListBox x:Name="ProfileList" MaxHeight="220" SelectionChanged="OnProfileSelected">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Name}" FontSize="13" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Background="{DynamicResource Brush_accent_soft}"
+                                            CornerRadius="8" Padding="7,2"
+                                            Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="当前" FontSize="10.5"
+                                                   Foreground="{DynamicResource Brush_accent}" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <Button Content="新建个人资料" Style="{StaticResource GhostButton}" Margin="0,10,0,0"
+                            HorizontalAlignment="Left" Click="OnCreateProfile" />
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <Popup x:Name="StarPopup" AllowsTransparency="True" StaysOpen="False" Placement="Bottom"
+               PlacementTarget="{Binding ElementName=StarButton}" HorizontalOffset="-210" VerticalOffset="6">
+            <Border Width="330" CornerRadius="12" Background="{DynamicResource Brush_surface_panel}"
+                    BorderBrush="{DynamicResource Brush_border}" BorderThickness="1" Padding="16">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.24" Direction="270" />
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="编辑收藏" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+                    <TextBlock Text="名称" Style="{StaticResource Meta}" />
+                    <TextBox x:Name="StarTitleBox" Style="{StaticResource PlainText}" FontSize="12.5" Padding="9,7"
+                             Background="{DynamicResource Brush_surface_subtle}" Margin="0,4,0,8" />
+                    <TextBlock Text="文件夹" Style="{StaticResource Meta}" />
+                    <ComboBox x:Name="StarFolderBox" Margin="0,4,0,8" />
+                    <CheckBox x:Name="StarFavoriteBox" Content="固定到新标签页" Margin="0,2,0,12" />
+                    <Grid>
+                        <Button Content="移除收藏" Style="{StaticResource GhostButton}" HorizontalAlignment="Left"
+                                Foreground="{DynamicResource Brush_danger}" Click="OnRemoveStar" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="取消" Style="{StaticResource GhostButton}" Click="OnCloseStar" />
+                            <Button Content="保存" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                    Background="{DynamicResource Brush_accent}" Foreground="White" BorderThickness="0"
+                                    Click="OnSaveStar" />
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
         </Popup>
@@ -420,21 +1168,35 @@
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.2" Direction="270" />
                 </Border.Effect>
-                <ListBox x:Name="SuggestionList" MaxHeight="340" SelectionChanged="OnSuggestionSelection">
+                <ListBox x:Name="SuggestionList" MaxHeight="360" SelectionChanged="OnSuggestionSelection">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Grid>
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel>
+                                <TextBlock x:Name="KindGlyph" Text="&#xE774;" Style="{StaticResource Icon}" FontSize="12"
+                                           Margin="0,0,8,0" Foreground="{DynamicResource Brush_text_secondary}" />
+                                <StackPanel Grid.Column="1">
                                     <TextBlock Text="{Binding Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{Binding Detail}" Style="{StaticResource Meta}" Margin="0,1,0,0" />
                                 </StackPanel>
-                                <TextBlock Grid.Column="1" Text="{Binding Url}" Style="{StaticResource Meta}"
-                                           MaxWidth="240" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                <TextBlock Grid.Column="2" Text="{Binding Url}" Style="{StaticResource Meta}"
+                                           MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="12,0,0,0" />
                             </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Kind}" Value="Bookmark">
+                                    <Setter TargetName="KindGlyph" Property="Text" Value="&#xE735;" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Kind}" Value="History">
+                                    <Setter TargetName="KindGlyph" Property="Text" Value="&#xE81C;" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Kind}" Value="Search">
+                                    <Setter TargetName="KindGlyph" Property="Text" Value="&#xE721;" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
@@ -443,7 +1205,7 @@
 
         <Popup x:Name="FindPopup" AllowsTransparency="True" StaysOpen="True" Placement="Relative"
                PlacementTarget="{Binding ElementName=ContentArea}" IsOpen="False">
-            <Border Width="360" CornerRadius="10" Background="{DynamicResource Brush_surface_panel}"
+            <Border Width="420" CornerRadius="10" Background="{DynamicResource Brush_surface_panel}"
                     BorderBrush="{DynamicResource Brush_border}" BorderThickness="1" Padding="8" Margin="0,0,18,0">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.22" Direction="270" />
@@ -451,6 +1213,8 @@
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -465,15 +1229,18 @@
                     </Grid>
                     <TextBlock x:Name="FindCount" Grid.Column="1" Style="{StaticResource Meta}"
                                VerticalAlignment="Center" Margin="8,0" />
-                    <Button Grid.Column="2" Style="{StaticResource ChromeButton}" Padding="6" ToolTip="上一个 (Shift+Enter)"
+                    <ToggleButton x:Name="FindCaseButton" Grid.Column="2" Content="Aa" Style="{StaticResource CaseToggle}"
+                                  Width="26" Height="26" Margin="0,0,4,0" ToolTip="区分大小写"
+                                  Checked="OnFindCaseChanged" Unchecked="OnFindCaseChanged" />
+                    <Button Grid.Column="3" Style="{StaticResource ChromeButton}" Padding="6" ToolTip="上一个 (Shift+Enter)"
                             Click="OnFindPrevious">
                         <TextBlock Text="&#xE70E;" Style="{StaticResource Icon}" FontSize="12" />
                     </Button>
-                    <Button Grid.Column="3" Style="{StaticResource ChromeButton}" Padding="6" ToolTip="下一个 (Enter)"
+                    <Button Grid.Column="4" Style="{StaticResource ChromeButton}" Padding="6" ToolTip="下一个 (Enter)"
                             Click="OnFindNext">
                         <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="12" />
                     </Button>
-                    <Button Grid.Column="4" Style="{StaticResource ChromeButton}" Padding="6" ToolTip="关闭 (Esc)"
+                    <Button Grid.Column="5" Style="{StaticResource ChromeButton}" Padding="6" ToolTip="关闭 (Esc)"
                             Click="OnFindClose">
                         <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="11" />
                     </Button>

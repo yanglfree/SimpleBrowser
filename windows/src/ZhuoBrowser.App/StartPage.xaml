@@ -2,48 +2,114 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{DynamicResource Brush_page_background}">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="RootPanel" MaxWidth="720" Margin="32,44,32,36" HorizontalAlignment="Center">
+    <Grid>
+        <!-- Full-bleed wallpaper, matching the macOS start page rather than a boxed card. -->
+        <Grid x:Name="BackgroundLayer" />
+        <Border x:Name="BackgroundScrim" IsHitTestVisible="False" />
 
-            <TextBlock Text="卓阅浏览器" FontSize="32" FontWeight="SemiBold"
-                       Foreground="{DynamicResource Brush_accent}" HorizontalAlignment="Center" />
-            <TextBlock Text="安静、克制的浏览体验" Style="{StaticResource Meta}"
-                       HorizontalAlignment="Center" Margin="0,8,0,26" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,18,24,0">
+            <Button x:Name="WallpaperButton" Style="{StaticResource GhostButton}" Padding="11,6"
+                    Click="OnWallpaperClick" ToolTip="更换新标签页壁纸"
+                    AutomationProperties.Name="更换壁纸">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="WallpaperIcon" Text="&#xE790;" Style="{StaticResource Icon}"
+                               FontSize="12" Margin="0,0,6,0" />
+                    <TextBlock x:Name="WallpaperButtonText" Text="背景" FontSize="12" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
 
-            <Border Style="{StaticResource Capsule}" Height="50" Padding="18,0">
-                <Grid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Margin="0,0,0,64">
+            <StackPanel x:Name="RootPanel" MaxWidth="1000" Margin="40,42,40,48" HorizontalAlignment="Stretch">
+
+                <Border x:Name="LogoBadge" Width="58" Height="58" CornerRadius="29"
+                        HorizontalAlignment="Center">
+                    <TextBlock x:Name="LogoText" Text="Z" FontSize="27" FontWeight="Bold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+
+                <TextBlock x:Name="BrandTitle" Text="Zhuo浏览器" FontSize="30" FontWeight="Bold"
+                           HorizontalAlignment="Center" Margin="0,12,0,0" />
+                <TextBlock x:Name="BrandSubtitle" Text="极简 · 极速 · 极致节省内存" FontSize="13"
+                           HorizontalAlignment="Center" Margin="0,8,0,0" />
+
+                <Grid MaxWidth="680" HorizontalAlignment="Stretch" Margin="0,26,0,0">
+                    <Border x:Name="SearchCapsule" Height="50" CornerRadius="13" BorderThickness="1" Padding="14,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="SearchIcon" Text="&#xE721;" Style="{StaticResource Icon}"
+                                       FontSize="15" Margin="0,0,10,0" />
+                            <Grid Grid.Column="1">
+                                <TextBox x:Name="SearchBox" Style="{StaticResource PlainText}" FontSize="14"
+                                         VerticalAlignment="Center" KeyDown="OnSearchKeyDown"
+                                         AutomationProperties.Name="主页搜索框" />
+                                <TextBlock x:Name="SearchHint" Text="输入网址或搜索内容..." FontSize="14"
+                                           IsHitTestVisible="False" VerticalAlignment="Center" />
+                            </Grid>
+                            <Button x:Name="GoButton" Grid.Column="2" Content="前往" Style="{StaticResource GhostButton}"
+                                    Padding="12,5" BorderThickness="0" FontSize="12.5" Click="OnSearchClick" />
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <TextBlock x:Name="PrivateNote"
+                           Text="隐私标签页 — 历史记录、Cookie 与站点数据都不会写入磁盘"
+                           HorizontalAlignment="Center" Margin="0,14,0,0" Visibility="Collapsed" />
+
+                <Grid Margin="0,44,0,12" MaxWidth="980" HorizontalAlignment="Stretch">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="15" Margin="0,0,10,0"
-                               Foreground="{DynamicResource Brush_text_secondary}" />
-                    <Grid Grid.Column="1">
-                        <TextBox x:Name="SearchBox" Style="{StaticResource PlainText}" FontSize="15"
-                                 VerticalAlignment="Center" KeyDown="OnSearchKeyDown"
-                                 AutomationProperties.Name="主页搜索框" />
-                        <TextBlock x:Name="SearchHint" Text="搜索或输入网址" FontSize="15" IsHitTestVisible="False"
-                                   VerticalAlignment="Center" Foreground="{DynamicResource Brush_text_secondary}" />
-                    </Grid>
-                    <Button Grid.Column="2" Content="搜索" Style="{StaticResource GhostButton}"
-                            Background="{DynamicResource Brush_accent}" Foreground="White"
-                            BorderThickness="0" Padding="14,6" Click="OnSearchClick" />
+                    <TextBlock x:Name="FavoritesHeader" Text="个人收藏" FontSize="18" FontWeight="Bold"
+                               VerticalAlignment="Center" Margin="0,0,18,0" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="AddBookmarkButton" Style="{StaticResource GhostButton}"
+                                Padding="10,5" FontSize="11.5" Click="OnAddBookmarkClick">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="10" Margin="0,0,5,0" />
+                                <TextBlock Text="添加书签" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="NewFolderButton" Style="{StaticResource GhostButton}"
+                                Padding="10,5" FontSize="11.5" Margin="8,0,0,0" Click="OnNewFolderClick">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8F4;" Style="{StaticResource Icon}" FontSize="10" Margin="0,0,5,0" />
+                                <TextBlock Text="新建分组" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ManageBookmarksButton" Style="{StaticResource GhostButton}"
+                                Padding="10,5" FontSize="11.5" Margin="8,0,0,0" Click="OnManageBookmarksClick">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" FontSize="10" Margin="0,0,5,0" />
+                                <TextBlock Text="管理书签" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
                 </Grid>
-            </Border>
 
-            <TextBlock x:Name="PrivateNote"
-                       Text="隐私标签页 — 历史记录、Cookie 与站点数据都不会写入磁盘"
-                       Style="{StaticResource Meta}" HorizontalAlignment="Center" Margin="0,14,0,0"
-                       Visibility="Collapsed" />
+                <WrapPanel x:Name="FavoritesPanel" MaxWidth="980" HorizontalAlignment="Left" />
+                <TextBlock x:Name="FavoritesHint" Text="将常用网页加入收藏，或在地址栏点星标固定到这里"
+                           HorizontalAlignment="Center" Margin="0,4,0,0" Visibility="Collapsed" />
 
-            <TextBlock Text="常用网站" Style="{StaticResource Meta}" Margin="2,30,0,10" />
-            <WrapPanel x:Name="TopSitesPanel" />
+                <TextBlock x:Name="WallpaperCredit" FontSize="10" HorizontalAlignment="Center"
+                           TextAlignment="Center" TextWrapping="Wrap" Margin="0,28,0,0"
+                           Visibility="Collapsed" />
+            </StackPanel>
+        </ScrollViewer>
 
-            <TextBlock x:Name="BookmarksHeader" Text="书签" Style="{StaticResource Meta}" Margin="2,22,0,10" />
-            <WrapPanel x:Name="BookmarksPanel" />
-
-            <TextBlock x:Name="ShortcutHint" Style="{StaticResource Meta}" HorizontalAlignment="Center" Margin="0,44,0,0" />
-        </StackPanel>
-    </ScrollViewer>
+        <Border x:Name="StatusPill" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="0,0,0,18" CornerRadius="16" Padding="14,7" BorderThickness="1">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="StatusIcon" Text="&#xE72E;" Style="{StaticResource Icon}" FontSize="11" Margin="0,0,7,0" />
+                <TextBlock x:Name="StatusText" FontSize="11.5" />
+            </StackPanel>
+        </Border>
+    </Grid>
 </UserControl>

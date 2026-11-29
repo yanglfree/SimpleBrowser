@@ -135,6 +135,16 @@ public static class UrlPolicy
             return string.Empty;
         }
 
+        if (url.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        {
+            return "本地文件";
+        }
+
+        if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return "数据页面";
+        }
+
         var host = HostOf(url) ?? url;
         var withoutPort = host.Split(':')[0];
         if (withoutPort.StartsWith("www.", StringComparison.OrdinalIgnoreCase))

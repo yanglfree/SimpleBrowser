@@ -1,6 +1,8 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
 using ZhuoBrowser.Core.Models;
@@ -14,6 +16,12 @@ namespace ZhuoBrowser.App;
 /// </summary>
 public static class ThemeService
 {
+    /// <summary>DWMWA_USE_IMMERSIVE_DARK_MODE; 19 is the pre-20H1 slot, 20 the current one.</summary>
+    private const int DarkTitleBarAttribute = 20;
+    private const int DarkTitleBarAttributeLegacy = 19;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     private static readonly Dictionary<string, string> FallbackLight = new()
     {
         ["page_background"] = "#FAF9F7",
@@ -45,7 +53,7 @@ public static class ThemeService
 
     public static bool IsDark { get; private set; }
 
-    public static ThemeMode Mode { get; private set; } = ThemeMode.System;
+    public static ThemeMode Mode { get; private set; } = ThemeMode.Light;
 
     /// <summary>Raised after the palette changed so live WebViews can follow the color scheme.</summary>
     public static event EventHandler? Changed;
@@ -83,6 +91,17 @@ public static class ThemeService
 
     public static Color TokenColor(string name) => (Color)ColorConverter.ConvertFromString(Token(name));
 
+    /// <summary>
+    /// Translucent panel fill, used where native chrome sits on top of a start-page photo. Derived
+    /// from the palette so both schemes stay readable instead of hard-coding a colour here.
+    /// </summary>
+    public static Brush TranslucentPanel(double opacity)
+    {
+        var color = TokenColor("surface_panel");
+        var alpha = (byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255);
+        return Freeze(Color.FromArgb(alpha, color.R, color.G, color.B));
+    }
+
     public static void Apply(ThemeMode mode)
     {
         Mode = mode;
@@ -113,6 +132,57 @@ public static class ThemeService
         resources["Brush_on_accent"] = Freeze(Colors.White);
 
         Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Paints the native title bar to match the palette. WPF keeps the system frame, so without
+    /// this a dark chrome sits under a light caption. Silently a no-op before Windows 10 1809.
+    /// </summary>
+    public static void ApplyTitleBar(Window? window)
+    {
+        if (window is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero)
+            {
+                return;
+            }
+
+            var dark = IsDark ? 1 : 0;
+            if (DwmSetWindowAttribute(handle, DarkTitleBarAttribute, ref dark, sizeof(int)) != 0)
+            {
+                DwmSetWindowAttribute(handle, DarkTitleBarAttributeLegacy, ref dark, sizeof(int));
+            }
+        }
+        catch (Exception)
+        {
+            // Older builds or a remote session without DWM: the system caption stays as-is.
+        }
+    }
+
+    /// <summary>
+    /// Re-samples the OS preference for <see cref="ThemeMode.System"/>. Called from
+    /// <see cref="Application"/>'s user-preference hook so "跟随系统" really follows the desktop.
+    /// </summary>
+    public static void OnSystemPreferenceChanged(Application? application)
+    {
+        if (Mode != ThemeMode.System)
+        {
+            return;
+        }
+
+        application?.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (Mode == ThemeMode.System)
+            {
+                Apply(ThemeMode.System);
+            }
+        }));
     }
 
     private static SolidColorBrush Freeze(Color color)

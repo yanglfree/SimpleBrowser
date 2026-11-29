@@ -1,0 +1,38 @@
+<Window x:Class="ZhuoBrowser.App.QuickSiteDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="快捷访问" SizeToContent="WidthAndHeight" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource Brush_surface_panel}" FontFamily="{StaticResource UiFont}">
+    <StackPanel Width="400" Margin="24">
+        <TextBlock x:Name="HeaderText" Text="添加快捷访问" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock Text="显示在新标签页的快捷访问网格里，可随时编辑或移除。"
+                   Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,14" />
+
+        <TextBlock Text="名称" Style="{StaticResource Meta}" />
+        <TextBox x:Name="TitleBox" Style="{StaticResource PlainText}" FontSize="13" Padding="10,8"
+                 Background="{DynamicResource Brush_surface_subtle}" Margin="0,5,0,12"
+                 AutomationProperties.Name="快捷访问名称" />
+
+        <TextBlock Text="网址" Style="{StaticResource Meta}" />
+        <TextBox x:Name="UrlBox" Style="{StaticResource PlainText}" FontSize="13" Padding="10,8"
+                 Background="{DynamicResource Brush_surface_subtle}" Margin="0,5,0,12"
+                 AutomationProperties.Name="快捷访问网址" />
+
+        <TextBlock x:Name="ErrorText" Text="请输入有效的网址，例如 example.com"
+                   Foreground="{DynamicResource Brush_danger}" FontSize="11"
+                   TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,8" />
+
+        <Grid Margin="0,12,0,0">
+            <Button x:Name="DeleteButton" Content="移除" Style="{StaticResource GhostButton}"
+                    HorizontalAlignment="Left" Foreground="{DynamicResource Brush_danger}"
+                    Click="OnDelete" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消" Style="{StaticResource GhostButton}" Padding="18,6" IsCancel="True" />
+                <Button Content="保存" Style="{StaticResource GhostButton}" Padding="18,6" Margin="8,0,0,0"
+                        Background="{DynamicResource Brush_accent}" Foreground="White" BorderThickness="0"
+                        IsDefault="True" Click="OnSave" />
+            </StackPanel>
+        </Grid>
+    </StackPanel>
+</Window>

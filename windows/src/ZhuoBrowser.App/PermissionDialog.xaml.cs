@@ -33,6 +33,8 @@ public partial class PermissionDialog : Window
     {
         SitePermissionKind.Camera => "摄像头",
         SitePermissionKind.Microphone => "麦克风",
+        SitePermissionKind.Notifications => "通知",
+        SitePermissionKind.Clipboard => "剪贴板",
         _ => "位置信息",
     };
 

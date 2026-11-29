@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using ZhuoBrowser.Core.Policy;
@@ -7,9 +8,8 @@ using ZhuoBrowser.Core.Policy;
 namespace ZhuoBrowser.App;
 
 /// <summary>
-/// One tab's UI state. The WebView2 is attached only while the tab is live; hibernated tabs keep
-/// their URL/title and rebuild on activation, which is the Windows equivalent of the phone
-/// shells' live-tab budget.
+/// One tab's UI state. The WebView2 is attached while the tab is resident; a tab frozen by the
+/// opt-in memory saver keeps its URL/title/scroll offset and rebuilds on activation.
 /// </summary>
 public sealed class BrowserTab : INotifyPropertyChanged
 {
@@ -24,16 +24,27 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private bool _isBookmarked;
     private bool _isCrashed;
     private bool _isActive;
+    private bool _isPinned;
+    private bool _isMuted;
+    private bool _isStale;
+    private int _paneIndex = -1;
     private int _blockedCount;
     private int _cleanupCount;
+    private double _zoom = SiteZoomPolicy.DefaultZoom;
+    private double _scrollY;
+    private ImageSource? _favicon;
 
     public Guid Id { get; } = Guid.NewGuid();
 
     public bool IsPrivate { get; }
 
-    public BrowserTab(bool isPrivate)
+    /// <summary>WebView2 cookie/cache partition. Fixed when the tab is created.</summary>
+    public string ProfileName { get; }
+
+    public BrowserTab(bool isPrivate, string profileName = ProfilePolicy.DefaultName)
     {
         IsPrivate = isPrivate;
+        ProfileName = ProfilePolicy.Sanitize(profileName);
     }
 
     public WebView2? View { get; set; }
@@ -42,28 +53,34 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public long LastActiveTicks { get; set; }
 
+    /// <summary>When the tab was frozen, used to age the snapshot for the stale badge.</summary>
+    public long HibernatedAtUnix { get; set; }
+
     public string Url
     {
         get => _url;
-        set => Set(ref _url, value, nameof(Url), nameof(IsHome), nameof(DisplayTitle), nameof(AddressText));
+        set => Set(ref _url, value,
+            nameof(Url), nameof(IsHome), nameof(DisplayTitle), nameof(AddressText),
+            nameof(Host), nameof(Tooltip), nameof(IsSecure));
     }
 
     public string Title
     {
         get => _title;
-        set => Set(ref _title, value, nameof(Title), nameof(DisplayTitle));
+        set => Set(ref _title, value,
+            nameof(Title), nameof(DisplayTitle), nameof(Tooltip), nameof(Glyph));
     }
 
     public bool IsLoading
     {
         get => _isLoading;
-        set => Set(ref _isLoading, value);
+        set => Set(ref _isLoading, value, nameof(IsLoading), nameof(LoadLabel));
     }
 
     public bool IsReader
     {
         get => _isReader;
-        set => Set(ref _isReader, value);
+        set => Set(ref _isReader, value, nameof(IsReader), nameof(ReaderMenuLabel));
     }
 
     public bool IsDesktop
@@ -87,7 +104,13 @@ public sealed class BrowserTab : INotifyPropertyChanged
     public bool IsHibernated
     {
         get => _isHibernated;
-        set => Set(ref _isHibernated, value);
+        set => Set(ref _isHibernated, value, nameof(IsHibernated), nameof(ResidencyLabel));
+    }
+
+    public bool IsStale
+    {
+        get => _isStale;
+        set => Set(ref _isStale, value, nameof(IsStale));
     }
 
     public bool IsBookmarked
@@ -102,10 +125,51 @@ public sealed class BrowserTab : INotifyPropertyChanged
         set => Set(ref _isActive, value);
     }
 
+    /// <summary>-1 for a background tab, 0/1 for the tab currently shown in that split pane.</summary>
+    public int PaneIndex
+    {
+        get => _paneIndex;
+        set => Set(ref _paneIndex, value, nameof(PaneIndex), nameof(IsSecondaryPane), nameof(IsPaneTab));
+    }
+
+    public bool IsPaneTab => PaneIndex >= 0;
+
+    public bool IsSecondaryPane => PaneIndex == 1;
+
     public bool IsCrashed
     {
         get => _isCrashed;
         set => Set(ref _isCrashed, value);
+    }
+
+    public bool IsPinned
+    {
+        get => _isPinned;
+        set => Set(ref _isPinned, value, nameof(IsPinned), nameof(PinLabel));
+    }
+
+    public bool IsMuted
+    {
+        get => _isMuted;
+        set => Set(ref _isMuted, value, nameof(IsMuted), nameof(MuteLabel));
+    }
+
+    public double Zoom
+    {
+        get => _zoom;
+        set => Set(ref _zoom, SiteZoomPolicy.Clamp(value), nameof(Zoom), nameof(ZoomLabel));
+    }
+
+    public double ScrollY
+    {
+        get => _scrollY;
+        set => Set(ref _scrollY, double.IsFinite(value) ? Math.Max(0, value) : 0, nameof(ScrollY));
+    }
+
+    public ImageSource? Favicon
+    {
+        get => _favicon;
+        set => Set(ref _favicon, value, nameof(Favicon), nameof(Glyph));
     }
 
     public int BlockedCount
@@ -126,6 +190,10 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public bool IsHome => UrlPolicy.IsHomeUrl(Url);
 
+    public bool IsSecure => !IsHome && UrlPolicy.IsSecureUrl(Url);
+
+    public string Host => UrlPolicy.DisplayHost(Url);
+
     public string DisplayTitle
     {
         get
@@ -135,13 +203,36 @@ public sealed class BrowserTab : INotifyPropertyChanged
                 return Title.Trim();
             }
 
-            var host = UrlPolicy.DisplayHost(Url);
+            var host = Host;
             return host.Length > 0 ? host : "新标签页";
         }
     }
 
     /// <summary>Address field text: home renders empty so the placeholder shows.</summary>
     public string AddressText => IsHome ? string.Empty : Url;
+
+    public string Tooltip => FaviconPolicy.Describe(DisplayTitle, Host);
+
+    public string LoadLabel => IsLoading ? "停止载入" : "重新载入";
+
+    public string PinLabel => IsPinned ? "取消固定" : "固定标签页";
+
+    public string MuteLabel => IsMuted ? "取消静音" : "静音标签页";
+
+    public string ReaderMenuLabel => IsReader ? "退出阅读模式" : "进入阅读模式";
+
+    public string ZoomLabel => SiteZoomPolicy.Label(Zoom);
+
+    public string ResidencyLabel => IsHibernated ? "已休眠 · 切回时重建页面" : "常驻";
+
+    /// <summary>Favicon when known, otherwise a stable monogram tile.</summary>
+    public SiteGlyph Glyph => new()
+    {
+        Icon = Favicon,
+        Letter = IsHome ? "卓" : FaviconPolicy.Monogram(Title, Host),
+        TintIndex = IsHome ? 0 : FaviconPolicy.ColorIndex(Host),
+        Host = Host,
+    };
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -162,42 +253,4 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
-}
-
-public sealed class DownloadItem : INotifyPropertyChanged
-{
-    private string _state = "正在下载";
-    private double _progress;
-
-    public DownloadItem(string name, string path)
-    {
-        Name = name;
-        Path = path;
-    }
-
-    public string Name { get; }
-
-    public string Path { get; }
-
-    public string State
-    {
-        get => _state;
-        set
-        {
-            _state = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(State)));
-        }
-    }
-
-    public double Progress
-    {
-        get => _progress;
-        set
-        {
-            _progress = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Progress)));
-        }
-    }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
 }

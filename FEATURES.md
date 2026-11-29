@@ -16,7 +16,12 @@ HarmonyOS remains the shipping client. iOS, macOS, Android and Windows are separ
 native shells that consume `core/` (scripts, rule compilation, sync policy, and
 model keys). They do not share UI. Machine-readable buckets live in
 `core/spec/phone-v1.json`. The `windows/` WPF + WebView2 shell is a desktop
-preview for behaviour testing (`windows/README.md`), not a store release.
+shell aligned with macOS behaviour (resident tabs, opt-in memory saver, profiles,
+folders and favorites, shipped quick-access defaults, offline reading list, persistent
+downloads, per-site zoom, security centre, light-default theme with a live switch, Bing
+wallpaper archive with an on-page picker, a Chrome-parity extension manager with an
+`extensions` sync scope, docked sidebar, default-browser registration, verified auto-update);
+see `windows/README.md`. It is not a store release.
 
 | Bucket | Meaning | Examples |
 |---|---|---|
@@ -24,10 +29,12 @@ preview for behaviour testing (`windows/README.md`), not a store release.
 | **Deferred** | Exists on Harmony; port after Phone V1 | Split panes, specified multi-window, fold crease, desktop tab strip, sidebar, default-browser, IAP / article library |
 | **Harmony-only** | Tied to ArkWeb, AGC, or this repo's signing pipeline | `AdsBlockManager`, specified `windowToken` windows, Harmony IAPKit, HAP signing, specified-device delivery |
 
-All four clients also support an optional cross-platform account & v3 cloud sync
-system (`cloudflare/auth-service`); core browsing stays 100% functional without
-signing in. Extensions, VPN/DNS filtering, and a signed EasyList subscription
-service stay out of scope on every platform (`README.md`).
+All clients except the Windows shell also support an optional cross-platform account &
+v3 cloud sync system (`cloudflare/auth-service`); core browsing stays 100% functional
+without signing in. Windows has account login plus settings and bookmark sync, a docked
+sidebar, and two-pane split view. Its extension manager loads unpacked extensions only;
+article-bundle sync is not wired. Extensions beyond that, VPN/DNS filtering, and a signed
+EasyList subscription service stay out of scope on every platform (`README.md`).
 
 ## 1. Tabs & sessions
 

@@ -1,11 +1,13 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -38,10 +40,23 @@ public sealed class PermissionPromptEventArgs : EventArgs
 public sealed class BrowserShell : INotifyPropertyChanged
 {
     private readonly DispatcherTimer _saveTimer;
+    private readonly DispatcherTimer _downloadSaveTimer;
+    private readonly List<ClosedTabSnapshot> _closedTabs = new();
+    private readonly Dictionary<Guid, string> _httpsFallbacks = new();
+    private readonly HashSet<Guid> _httpsRetried = new();
+    private readonly HashSet<Guid> _pendingScroll = new();
+    private readonly Dictionary<string, CoreWebView2Profile> _profiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _extensionsApplied = new(StringComparer.OrdinalIgnoreCase);
     private BrowserTab? _activeTab;
     private Panel? _contentHost;
+    private Panel? _secondaryContentHost;
+    private readonly BrowserTab?[] _paneTabs = new BrowserTab?[2];
+    private int _activePane;
     private Task<CoreWebView2Environment>? _environmentTask;
     private bool _isDark;
+    private bool _suppressZoomPersist;
+    private bool _enforcingResidency;
+    private CoreWebView2Profile? _profile;
 
     public BrowserShell()
     {
@@ -54,15 +69,35 @@ public sealed class BrowserShell : INotifyPropertyChanged
             _saveTimer.Stop();
             PersistSession();
         };
+
+        _downloadSaveTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(700),
+        };
+        _downloadSaveTimer.Tick += (_, _) =>
+        {
+            _downloadSaveTimer.Stop();
+            DownloadsStore.Save();
+        };
     }
 
     public ObservableCollection<BrowserTab> Tabs { get; } = new();
 
-    public ObservableCollection<DownloadItem> Downloads { get; } = new();
+    public ObservableCollection<DownloadRow> Downloads { get; } = new();
+
+    public ObservableCollection<BookmarkFolder> BookmarkFolders { get; } = new();
 
     public HistoryStore History { get; private set; } = new(Path.Combine(Path.GetTempPath(), "zhuo-unused.json"));
 
     public BookmarkStore Bookmarks { get; private set; } = new(Path.Combine(Path.GetTempPath(), "zhuo-unused.json"));
+
+    public DownloadStore DownloadsStore { get; private set; } = new(Path.Combine(Path.GetTempPath(), "zhuo-unused.json"));
+
+    public ReadingListStore ReadingList { get; private set; } = new(Path.Combine(Path.GetTempPath(), "zhuo-unused.json"));
+
+    public BingWallpaperStore BingWallpapers { get; private set; } = new(Path.Combine(Path.GetTempPath(), "zhuo-unused.json"));
+
+    public ExtensionStore Extensions { get; private set; } = new(Path.Combine(Path.GetTempPath(), "zhuo-unused.json"));
 
     public ScriptBundle Scripts { get; private set; } = ScriptBundle.Empty;
 
@@ -79,6 +114,23 @@ public sealed class BrowserShell : INotifyPropertyChanged
         get => _contentHost;
         set => _contentHost = value;
     }
+
+    public Panel? SecondaryContentHost
+    {
+        get => _secondaryContentHost;
+        set => _secondaryContentHost = value;
+    }
+
+    public bool SplitEnabled { get; private set; }
+
+    /// <summary>Visible new-tab quick-access tiles: user shortcuts first, then shipped defaults.</summary>
+    public IReadOnlyList<QuickSite> QuickSites =>
+        QuickSitePolicy.Resolve(Settings.QuickSites, Settings.HiddenQuickHosts, QuickSitePolicy.DefaultSlots);
+
+    public int ActivePane => _activePane;
+
+    public BrowserTab? PaneTab(int pane) =>
+        pane is 0 or 1 ? _paneTabs[pane] : null;
 
     public int TotalBlocked => Tabs.Sum(tab => tab.BlockedCount);
 
@@ -102,6 +154,24 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
     public string ReaderLabel => Settings.Reader.FontSize + "px";
 
+    public string ActiveProfile => Settings.ActiveProfile;
+
+    public string ProfileInitial => ProfilePolicy.Initial(Settings.ActiveProfile);
+
+    public bool CanReopenClosed => _closedTabs.Count > 0;
+
+    public int LiveTabCount => Tabs.Count(tab => tab.View is not null);
+
+    public string MemoryStateLabel => Settings.TabHibernationEnabled
+        ? $"内存节省模式 · {LiveTabCount}/{Settings.LiveTabBudget} 个页面常驻"
+        : $"全部标签常驻 · {LiveTabCount} 个页面 · {MemoryPressureMonitor.Describe()}";
+
+    public string ActiveZoomLabel => SiteZoomPolicy.Label(_activeTab?.Zoom ?? Settings.DefaultZoom);
+
+    public string ActiveHost => _activeTab is null ? string.Empty : UrlPolicy.DisplayHost(_activeTab.Url);
+
+    public bool ActiveIsSecure => _activeTab?.IsSecure == true;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public event EventHandler<BrowserTab?>? ActiveTabChanged;
@@ -109,6 +179,18 @@ public sealed class BrowserShell : INotifyPropertyChanged
     public event EventHandler<string>? Toast;
 
     public event EventHandler<PermissionPromptEventArgs>? PermissionPrompt;
+
+    /// <summary>Raised after bookmarks/folders change so panels and the new-tab page can refresh.</summary>
+    public event EventHandler? LibraryChanged;
+
+    /// <summary>Raised when split state, pane ownership or pane titles change.</summary>
+    public event EventHandler? PaneLayoutChanged;
+
+    /// <summary>
+    /// Raised after a local extension change (install, toggle, reload, remove) so the window can
+    /// schedule a debounced cloud sync. Remote application never raises it.
+    /// </summary>
+    public event EventHandler? ExtensionStateChanged;
 
     /// <summary>True when the active tab's host is on the allow-list (requests bypass blocking).</summary>
     public bool IsSiteAllowed
@@ -124,16 +206,25 @@ public sealed class BrowserShell : INotifyPropertyChanged
     {
         History = HistoryStore.Load(AppPaths.HistoryPath);
         Bookmarks = BookmarkStore.Load(AppPaths.BookmarksPath);
+        Bookmarks.Normalize();
+        DownloadsStore = DownloadStore.Load(AppPaths.DownloadsPath);
+        ReadingList = ReadingListStore.Load(AppPaths.ReadingListPath);
+        BingWallpapers = BingWallpaperStore.Load(AppPaths.BingWallpapersPath);
+        Extensions = ExtensionStore.Load(AppPaths.ExtensionsPath);
+        Extensions.Normalize();
         Settings = BrowserSettings.Normalize(JsonStore.Load<BrowserSettings>(AppPaths.SettingsPath));
         Scripts = ScriptBundle.Load(Path.Combine(AppPaths.AssetsFolder, "js"));
         Rules = await NetworkBlockRules.LoadAsync(
             Path.Combine(AppPaths.AssetsFolder, "rules", "android-network.json")).ConfigureAwait(true);
 
+        RebuildFolderList();
+        RestoreDownloads();
+
         ThemeService.Apply(Settings.Theme);
         _isDark = ThemeService.IsDark;
         OnPropertyChanged(nameof(IsDark));
 
-        if (!restoreSession)
+        if (!restoreSession || !Settings.RestoreSessionOnLaunch)
         {
             await ActivateTabAsync(AddTab()).ConfigureAwait(true);
             return;
@@ -141,34 +232,119 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         var session = (JsonStore.Load<SessionSnapshot>(AppPaths.SessionPath) ?? new SessionSnapshot()).Sanitized();
         WindowBounds = session.Window;
+        _closedTabs.AddRange(session.ClosedTabs.Take(SessionSnapshot.MaxClosedTabs));
 
         var restored = new List<BrowserTab>();
         foreach (var snapshot in session.Tabs)
         {
-            var tab = AddTab(snapshot.Url, snapshot.Title, isPrivate: false, isDesktop: snapshot.IsDesktop);
+            var tab = AddTab(
+                snapshot.Url,
+                snapshot.Title,
+                isPrivate: false,
+                isDesktop: snapshot.IsDesktop,
+                pinned: snapshot.IsPinned,
+                muted: snapshot.IsMuted,
+                zoom: snapshot.Zoom,
+                scrollY: snapshot.ScrollY,
+                isReader: snapshot.IsReader,
+                profileName: snapshot.ProfileName);
+            if (snapshot.ScrollY > 0 && !tab.IsHome)
+            {
+                _pendingScroll.Add(tab.Id);
+            }
+
             restored.Add(tab);
         }
 
-        var active = restored[Math.Clamp(session.ActiveIndex, 0, restored.Count - 1)];
-        await ActivateTabAsync(active).ConfigureAwait(true);
+        if (restored.Count == 0)
+        {
+            restored.Add(AddTab());
+        }
+
+        for (var index = 0; index < restored.Count && index < session.Tabs.Count; index++)
+        {
+            restored[index].PaneIndex = session.Tabs[index].Pane;
+        }
+
+        if (session.SplitEnabled)
+        {
+            var left = restored.FirstOrDefault(tab => tab.PaneIndex == 0);
+            var right = restored.FirstOrDefault(tab => tab.PaneIndex == 1);
+            if (left is not null && right is not null)
+            {
+                SplitEnabled = true;
+                _paneTabs[0] = left;
+                _paneTabs[1] = right;
+                _activePane = session.ActivePane is 0 or 1 ? session.ActivePane : 0;
+            }
+            else
+            {
+                foreach (var tab in restored)
+                {
+                    tab.PaneIndex = -1;
+                }
+            }
+        }
+
+        var active = SplitEnabled
+            ? _paneTabs[_activePane] ?? restored[0]
+            : restored[Math.Clamp(session.ActiveIndex, 0, restored.Count - 1)];
+        await ActivateTabAsync(active, SplitEnabled ? _activePane : 0).ConfigureAwait(true);
+
+        if (SplitEnabled && _paneTabs[1 - _activePane] is { } otherPane && !otherPane.IsHome)
+        {
+            await EnsureViewAsync(otherPane).ConfigureAwait(true);
+            NavigateCoreIfNeeded(otherPane);
+            UpdateVisibility();
+            await EnforceResidencyAsync().ConfigureAwait(true);
+        }
     }
 
     // ---------------------------------------------------------------- tabs
 
-    public BrowserTab AddTab(string? url = null, string title = "", bool isPrivate = false, bool isDesktop = false)
+    public BrowserTab AddTab(
+        string? url = null,
+        string title = "",
+        bool isPrivate = false,
+        bool isDesktop = false,
+        bool pinned = false,
+        bool muted = false,
+        double? zoom = null,
+        double scrollY = 0,
+        bool isReader = false,
+        string? profileName = null)
     {
-        var tab = new BrowserTab(isPrivate)
+        var tab = new BrowserTab(
+            isPrivate,
+            ProfilePolicy.Sanitize(profileName ?? Settings.ActiveProfile))
         {
             Url = string.IsNullOrWhiteSpace(url) ? UrlPolicy.HomeUrl : url,
             Title = title,
             IsDesktop = isDesktop,
+            IsPinned = pinned,
+            IsMuted = muted,
+            ScrollY = scrollY,
+            IsReader = isReader,
         };
+        tab.Zoom = zoom ?? Settings.ZoomFor(tab.Url);
         tab.IsBookmarked = !tab.IsHome && Bookmarks.Contains(tab.Url);
         tab.PropertyChanged += OnTabPropertyChanged;
-        Tabs.Add(tab);
+        Tabs.Insert(pinned ? PinnedInsertIndex() : Tabs.Count, tab);
         OnPropertyChanged(nameof(TotalBlocked));
+        OnPropertyChanged(nameof(LiveTabCount));
         SaveSessionSoon();
         return tab;
+    }
+
+    private int PinnedInsertIndex()
+    {
+        var index = 0;
+        while (index < Tabs.Count && Tabs[index].IsPinned)
+        {
+            index++;
+        }
+
+        return index;
     }
 
     public async Task<BrowserTab> NewTabAsync(string? url = null, bool isPrivate = false, bool activate = true)
@@ -182,13 +358,32 @@ public sealed class BrowserShell : INotifyPropertyChanged
         return tab;
     }
 
-    public async Task ActivateTabAsync(BrowserTab tab)
+    public async Task<BrowserTab> DuplicateTabAsync(BrowserTab source)
+    {
+        var copy = AddTab(
+            source.Url,
+            source.Title,
+            source.IsPrivate,
+            source.IsDesktop,
+            pinned: false,
+            muted: source.IsMuted,
+            zoom: source.Zoom,
+            scrollY: source.ScrollY,
+            isReader: source.IsReader);
+        await ActivateTabAsync(copy).ConfigureAwait(true);
+        return copy;
+    }
+
+    public async Task ActivateTabAsync(BrowserTab tab, int? targetPane = null)
     {
         if (!Tabs.Contains(tab))
         {
             return;
         }
 
+        var pane = SplitEnabled ? Math.Clamp(targetPane ?? _activePane, 0, 1) : 0;
+        AssignTabToPane(tab, pane);
+        _activePane = pane;
         _activeTab = tab;
         tab.LastActiveTicks = Stopwatch.GetTimestamp();
         foreach (var other in Tabs)
@@ -198,16 +393,215 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         if (!tab.IsHome)
         {
+            var wasHibernated = tab.IsHibernated || tab.View is null;
             await EnsureViewAsync(tab).ConfigureAwait(true);
             NavigateCoreIfNeeded(tab);
+            if (wasHibernated && tab.ScrollY > 0)
+            {
+                _pendingScroll.Add(tab.Id);
+            }
         }
 
         UpdateVisibility();
-        EnforceLiveBudget();
+        await EnforceResidencyAsync().ConfigureAwait(true);
         ActiveTabChanged?.Invoke(this, tab);
+        PaneLayoutChanged?.Invoke(this, EventArgs.Empty);
         OnPropertyChanged(nameof(ActiveTab));
         OnPropertyChanged(nameof(IsSiteAllowed));
+        OnPropertyChanged(nameof(ActiveZoomLabel));
+        OnPropertyChanged(nameof(ActiveHost));
+        OnPropertyChanged(nameof(ActiveIsSecure));
         SaveSessionSoon();
+    }
+
+    public async Task SetActivePaneAsync(int pane)
+    {
+        if (!SplitEnabled || pane is not (0 or 1) || pane == _activePane)
+        {
+            return;
+        }
+
+        var tab = _paneTabs[pane];
+        if (tab is null)
+        {
+            return;
+        }
+
+        _activePane = pane;
+        _activeTab = tab;
+        tab.LastActiveTicks = Stopwatch.GetTimestamp();
+        foreach (var other in Tabs)
+        {
+            other.IsActive = other == tab;
+        }
+
+        UpdateVisibility();
+        await EnforceResidencyAsync().ConfigureAwait(true);
+        ActiveTabChanged?.Invoke(this, tab);
+        PaneLayoutChanged?.Invoke(this, EventArgs.Empty);
+        OnPropertyChanged(nameof(ActiveTab));
+        OnPropertyChanged(nameof(IsSiteAllowed));
+        OnPropertyChanged(nameof(ActiveZoomLabel));
+        OnPropertyChanged(nameof(ActiveHost));
+        OnPropertyChanged(nameof(ActiveIsSecure));
+        SaveSessionSoon();
+    }
+
+    public async Task ToggleSplitAsync()
+    {
+        if (SplitEnabled)
+        {
+            var focus = _paneTabs[_activePane] ?? _paneTabs[0] ?? _activeTab ?? Tabs.FirstOrDefault();
+            SplitEnabled = false;
+            _paneTabs[1] = null;
+            _activePane = 0;
+            foreach (var tab in Tabs)
+            {
+                tab.PaneIndex = -1;
+            }
+
+            if (focus is not null)
+            {
+                await ActivateTabAsync(focus, 0).ConfigureAwait(true);
+            }
+
+            Toast?.Invoke(this, "已退出分屏");
+            return;
+        }
+
+        if (Tabs.Count == 0)
+        {
+            AddTab();
+        }
+
+        var left = _activeTab ?? Tabs[0];
+        var right = Tabs.FirstOrDefault(tab => tab != left);
+        if (right is null)
+        {
+            right = AddTab();
+        }
+
+        SplitEnabled = true;
+        _paneTabs[0] = left;
+        _paneTabs[1] = right;
+        foreach (var tab in Tabs)
+        {
+            tab.PaneIndex = tab == left ? 0 : tab == right ? 1 : -1;
+        }
+
+        _activePane = 0;
+        _activeTab = left;
+        left.IsActive = true;
+        right.IsActive = false;
+        left.LastActiveTicks = Stopwatch.GetTimestamp();
+
+        MoveViewToHost(left, 0);
+        MoveViewToHost(right, 1);
+        if (!left.IsHome)
+        {
+            await EnsureViewAsync(left).ConfigureAwait(true);
+            NavigateCoreIfNeeded(left);
+        }
+
+        if (!right.IsHome)
+        {
+            await EnsureViewAsync(right).ConfigureAwait(true);
+            NavigateCoreIfNeeded(right);
+        }
+
+        UpdateVisibility();
+        await EnforceResidencyAsync().ConfigureAwait(true);
+        ActiveTabChanged?.Invoke(this, left);
+        PaneLayoutChanged?.Invoke(this, EventArgs.Empty);
+        OnPropertyChanged(nameof(ActiveTab));
+        SaveSessionSoon();
+        Toast?.Invoke(this, "已开启分屏：右侧可独立浏览");
+    }
+
+    private void AssignTabToPane(BrowserTab tab, int pane)
+    {
+        if (!SplitEnabled)
+        {
+            pane = 0;
+        }
+
+        var current = _paneTabs[pane];
+        if (current == tab && tab.PaneIndex == pane)
+        {
+            return;
+        }
+
+        var oldPane = tab.PaneIndex;
+        if (SplitEnabled && oldPane >= 0 && oldPane != pane && _paneTabs[oldPane] == tab)
+        {
+            // Selecting a tab that already lives in the other pane swaps the two panes instead of
+            // leaving one of them empty.
+            if (current is not null)
+            {
+                _paneTabs[oldPane] = current;
+                current.PaneIndex = oldPane;
+                MoveViewToHost(current, oldPane);
+            }
+            else
+            {
+                _paneTabs[oldPane] = null;
+            }
+        }
+        else if (current is not null && current != tab)
+        {
+            current.PaneIndex = -1;
+        }
+
+        _paneTabs[pane] = tab;
+        tab.PaneIndex = pane;
+        MoveViewToHost(tab, pane);
+    }
+
+    private Panel? HostForPane(int pane) =>
+        pane == 1 ? _secondaryContentHost ?? _contentHost : _contentHost;
+
+    private void MoveViewToHost(BrowserTab tab, int pane)
+    {
+        if (tab.View is not { } view || HostForPane(pane) is not { } host)
+        {
+            return;
+        }
+
+        if (view.Parent is Panel parent && parent != host)
+        {
+            parent.Children.Remove(view);
+        }
+
+        if (!host.Children.Contains(view))
+        {
+            host.Children.Add(view);
+        }
+    }
+
+    private async Task<bool> FillPaneAsync(int pane)
+    {
+        if (!SplitEnabled || _paneTabs[pane] is not null)
+        {
+            return _paneTabs[pane] is not null;
+        }
+
+        var other = _paneTabs[1 - pane];
+        var candidate = Tabs.FirstOrDefault(tab => tab != other && tab.PaneIndex < 0);
+        if (candidate is null)
+        {
+            return false;
+        }
+
+        _paneTabs[pane] = candidate;
+        candidate.PaneIndex = pane;
+        MoveViewToHost(candidate, pane);
+        if (!candidate.IsHome)
+        {
+            await EnsureViewAsync(candidate).ConfigureAwait(true);
+            NavigateCoreIfNeeded(candidate);
+        }
+
+        return true;
     }
 
     public async Task CloseTabAsync(BrowserTab tab)
@@ -218,28 +612,114 @@ public sealed class BrowserShell : INotifyPropertyChanged
             return;
         }
 
-        var wasActive = tab == _activeTab;
+        var closedPane = tab.PaneIndex;
+        if (closedPane >= 0 && _paneTabs[closedPane] == tab)
+        {
+            _paneTabs[closedPane] = null;
+        }
+
+        RememberClosed(tab);
         tab.PropertyChanged -= OnTabPropertyChanged;
         DisposeView(tab);
         Tabs.Remove(tab);
 
         if (Tabs.Count == 0)
         {
+            SplitEnabled = false;
+            _activePane = 0;
+            _paneTabs[0] = null;
+            _paneTabs[1] = null;
             var replacement = AddTab();
-            await ActivateTabAsync(replacement).ConfigureAwait(true);
+            await ActivateTabAsync(replacement, 0).ConfigureAwait(true);
             return;
         }
 
-        if (wasActive)
+        if (SplitEnabled)
         {
-            var next = Tabs[Math.Clamp(index, 0, Tabs.Count - 1)];
-            await ActivateTabAsync(next).ConfigureAwait(true);
+            if (Tabs.Count < 2)
+            {
+                DisableSplitWithoutActivating();
+            }
+            else
+            {
+                if (_paneTabs[0] is null)
+                {
+                    await FillPaneAsync(0).ConfigureAwait(true);
+                }
+
+                if (_paneTabs[1] is null)
+                {
+                    await FillPaneAsync(1).ConfigureAwait(true);
+                }
+
+                if (_paneTabs[0] is null || _paneTabs[1] is null)
+                {
+                    DisableSplitWithoutActivating();
+                }
+            }
         }
         else
         {
-            OnPropertyChanged(nameof(TotalBlocked));
-            SaveSessionSoon();
+            _activePane = 0;
         }
+
+        var next = SplitEnabled
+            ? _paneTabs[_activePane] ?? _paneTabs[0]!
+            : Tabs[Math.Clamp(index, 0, Tabs.Count - 1)];
+        await ActivateTabAsync(next, SplitEnabled ? _activePane : 0).ConfigureAwait(true);
+    }
+
+    private void DisableSplitWithoutActivating()
+    {
+        SplitEnabled = false;
+        _activePane = 0;
+        _paneTabs[1] = null;
+        foreach (var tab in Tabs)
+        {
+            tab.PaneIndex = -1;
+        }
+    }
+
+    public async Task CloseOtherTabsAsync(BrowserTab keep)
+    {
+        foreach (var other in Tabs.Where(tab => tab != keep).ToList())
+        {
+            await CloseTabAsync(other).ConfigureAwait(true);
+        }
+
+        await ActivateTabAsync(keep).ConfigureAwait(true);
+    }
+
+    public async Task CloseTabsToRightAsync(BrowserTab from)
+    {
+        var index = Tabs.IndexOf(from);
+        if (index < 0)
+        {
+            return;
+        }
+
+        foreach (var other in Tabs.Skip(index + 1).ToList())
+        {
+            await CloseTabAsync(other).ConfigureAwait(true);
+        }
+
+        await ActivateTabAsync(from).ConfigureAwait(true);
+    }
+
+    public async Task ReopenClosedTabAsync()
+    {
+        var snapshot = _closedTabs.FirstOrDefault();
+        if (snapshot is null)
+        {
+            Toast?.Invoke(this, "没有可恢复的标签页");
+            return;
+        }
+
+        _closedTabs.Remove(snapshot);
+        OnPropertyChanged(nameof(CanReopenClosed));
+        var tab = AddTab(snapshot.Url, snapshot.Title);
+        await ActivateTabAsync(tab).ConfigureAwait(true);
+        SaveSessionSoon();
     }
 
     public async Task SelectRelativeTabAsync(int delta)
@@ -252,6 +732,87 @@ public sealed class BrowserShell : INotifyPropertyChanged
         var index = Tabs.IndexOf(_activeTab);
         var next = (index + delta + Tabs.Count) % Tabs.Count;
         await ActivateTabAsync(Tabs[next]).ConfigureAwait(true);
+    }
+
+    public async Task SelectTabAtAsync(int oneBasedIndex)
+    {
+        if (oneBasedIndex < 1 || oneBasedIndex > Tabs.Count)
+        {
+            return;
+        }
+
+        await ActivateTabAsync(Tabs[oneBasedIndex - 1]).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Drag reorder. Pinned tabs stay in the leading group and unpinned tabs cannot move ahead of
+    /// them, which keeps "pinned first" true no matter how the strip was rearranged.
+    /// </summary>
+    public void MoveTab(BrowserTab tab, int targetIndex)
+    {
+        var source = Tabs.IndexOf(tab);
+        if (source < 0)
+        {
+            return;
+        }
+
+        var pinnedCount = Tabs.Count(item => item.IsPinned);
+        var lower = tab.IsPinned ? 0 : pinnedCount;
+        var upper = tab.IsPinned ? Math.Max(0, pinnedCount - 1) : Tabs.Count - 1;
+        var target = Math.Clamp(targetIndex, lower, upper);
+        if (source == target)
+        {
+            return;
+        }
+
+        Tabs.Move(source, target);
+        SaveSessionSoon();
+    }
+
+    public void TogglePin(BrowserTab tab)
+    {
+        tab.IsPinned = !tab.IsPinned;
+        var index = Tabs.IndexOf(tab);
+        if (index >= 0)
+        {
+            Tabs.Move(index, tab.IsPinned ? PinnedInsertIndex() : Tabs.Count(item => item.IsPinned));
+        }
+
+        Toast?.Invoke(this, tab.IsPinned ? "已固定标签页" : "已取消固定");
+        SaveSessionSoon();
+    }
+
+    public void ToggleMute(BrowserTab tab)
+    {
+        tab.IsMuted = !tab.IsMuted;
+        if (tab.Core is { } core)
+        {
+            core.IsMuted = tab.IsMuted;
+        }
+
+        Toast?.Invoke(this, tab.IsMuted ? "标签页已静音" : "已取消静音");
+        SaveSessionSoon();
+    }
+
+    private void RememberClosed(BrowserTab tab)
+    {
+        if (tab.IsPrivate || tab.IsHome)
+        {
+            return;
+        }
+
+        _closedTabs.Insert(0, new ClosedTabSnapshot
+        {
+            Url = tab.Url,
+            Title = tab.Title,
+            ClosedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+        });
+        if (_closedTabs.Count > SessionSnapshot.MaxClosedTabs)
+        {
+            _closedTabs.RemoveRange(SessionSnapshot.MaxClosedTabs, _closedTabs.Count - SessionSnapshot.MaxClosedTabs);
+        }
+
+        OnPropertyChanged(nameof(CanReopenClosed));
     }
 
     // ------------------------------------------------------------ navigation
@@ -293,12 +854,21 @@ public sealed class BrowserShell : INotifyPropertyChanged
             tab.IsReader = false;
         }
 
-        tab.Url = url;
+        var target = url;
+        _httpsFallbacks.Remove(tab.Id);
+        _httpsRetried.Remove(tab.Id);
+        if (Settings.AlwaysUseSecureConnections && SecurityPolicy.UpgradeToHttps(url) is { } secure)
+        {
+            _httpsFallbacks[tab.Id] = url;
+            target = secure;
+        }
+
+        tab.Url = target;
         await EnsureViewAsync(tab).ConfigureAwait(true);
 
         try
         {
-            tab.Core?.Navigate(url);
+            tab.Core?.Navigate(target);
         }
         catch (Exception ex)
         {
@@ -307,6 +877,8 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         UpdateVisibility();
         OnPropertyChanged(nameof(IsSiteAllowed));
+        OnPropertyChanged(nameof(ActiveHost));
+        OnPropertyChanged(nameof(ActiveIsSecure));
         SaveSessionSoon();
     }
 
@@ -318,8 +890,11 @@ public sealed class BrowserShell : INotifyPropertyChanged
         tab.CanGoBack = false;
         tab.CanGoForward = false;
         tab.IsBookmarked = false;
+        tab.ScrollY = 0;
         UpdateVisibility();
         OnPropertyChanged(nameof(ActiveTab));
+        OnPropertyChanged(nameof(ActiveHost));
+        OnPropertyChanged(nameof(ActiveIsSecure));
         SaveSessionSoon();
     }
 
@@ -350,6 +925,8 @@ public sealed class BrowserShell : INotifyPropertyChanged
             return;
         }
 
+        _httpsFallbacks.Remove(tab.Id);
+        _httpsRetried.Remove(tab.Id);
         if (tab.Core is { } core)
         {
             core.Reload();
@@ -361,6 +938,9 @@ public sealed class BrowserShell : INotifyPropertyChanged
     }
 
     public void Stop(BrowserTab tab) => tab.Core?.Stop();
+
+    public void ToggleReaderForActive() =>
+        _ = _activeTab is null ? Task.CompletedTask : ToggleReaderAsync(_activeTab);
 
     // -------------------------------------------------------------- readers
 
@@ -454,6 +1034,104 @@ public sealed class BrowserShell : INotifyPropertyChanged
         SaveSessionSoon();
     }
 
+    // --------------------------------------------------------------- zoom
+
+    public void ZoomIn(BrowserTab? tab = null)
+    {
+        var target = tab ?? _activeTab;
+        if (target is null)
+        {
+            return;
+        }
+
+        ApplyZoom(target, SiteZoomPolicy.StepUp(target.Zoom), remember: true);
+    }
+
+    public void ZoomOut(BrowserTab? tab = null)
+    {
+        var target = tab ?? _activeTab;
+        if (target is null)
+        {
+            return;
+        }
+
+        ApplyZoom(target, SiteZoomPolicy.StepDown(target.Zoom), remember: true);
+    }
+
+    public void ResetZoom(BrowserTab? tab = null)
+    {
+        var target = tab ?? _activeTab;
+        if (target is null)
+        {
+            return;
+        }
+
+        ApplyZoom(target, SiteZoomPolicy.Clamp(Settings.DefaultZoom), remember: true);
+        Toast?.Invoke(this, "本站缩放已重置");
+    }
+
+    private void ApplyZoom(BrowserTab tab, double zoom, bool remember)
+    {
+        var clamped = SiteZoomPolicy.Clamp(zoom);
+        tab.Zoom = clamped;
+        _suppressZoomPersist = true;
+        try
+        {
+            if (tab.View is { } view)
+            {
+                view.ZoomFactor = clamped;
+            }
+        }
+        catch (Exception)
+        {
+            // A disposing WebView2 cannot take a zoom change; the tab keeps the value for next time.
+        }
+        finally
+        {
+            _suppressZoomPersist = false;
+        }
+
+        if (remember)
+        {
+            Settings.RememberZoom(tab.Url, clamped);
+            SaveSettings();
+        }
+
+        OnPropertyChanged(nameof(ActiveZoomLabel));
+    }
+
+    /// <summary>Applies the host's remembered zoom after a cross-site navigation.</summary>
+    private void SyncZoomToHost(BrowserTab tab)
+    {
+        if (tab.View is not { } view)
+        {
+            return;
+        }
+
+        var desired = Settings.ZoomFor(tab.Url);
+        if (Math.Abs(desired - tab.Zoom) < 0.001)
+        {
+            return;
+        }
+
+        tab.Zoom = desired;
+        _suppressZoomPersist = true;
+        try
+        {
+            view.ZoomFactor = desired;
+        }
+        catch (Exception)
+        {
+            // Ignore teardown races.
+        }
+        finally
+        {
+            _suppressZoomPersist = false;
+        }
+
+        OnPropertyChanged(nameof(ActiveZoomLabel));
+    }
+
     // ------------------------------------------------------------- blocking
 
     public void ToggleSiteAllow(BrowserTab tab)
@@ -489,6 +1167,16 @@ public sealed class BrowserShell : INotifyPropertyChanged
         }
     }
 
+    public void SetCosmeticCleanup(bool enabled)
+    {
+        Settings.CosmeticCleanupEnabled = enabled;
+        SaveSettings();
+        if (!enabled && _activeTab?.Core is { } core)
+        {
+            _ = core.ExecuteScriptAsync(Scripts.Get("restore-hidden.js") ?? "0");
+        }
+    }
+
     // ------------------------------------------------------------ bookmarks
 
     public bool ToggleBookmark(BrowserTab tab)
@@ -502,9 +1190,50 @@ public sealed class BrowserShell : INotifyPropertyChanged
         var added = Bookmarks.Toggle(tab.Url, tab.DisplayTitle);
         tab.IsBookmarked = added;
         Bookmarks.Save();
-        OnPropertyChanged(nameof(Bookmarks));
-        Toast?.Invoke(this, added ? "已加入书签" : "已移除书签");
+        RebuildFolderList();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, added ? "已加入收藏" : "已移除收藏");
         return added;
+    }
+
+    public void AddBookmark(BrowserTab tab, string? title = null, string folderId = "", bool favorite = false)
+    {
+        if (tab.IsHome)
+        {
+            Toast?.Invoke(this, "请先打开网页");
+            return;
+        }
+
+        var bookmark = Bookmarks.Add(tab.Url, title ?? tab.DisplayTitle, folderId, favorite);
+        if (bookmark is null)
+        {
+            Bookmarks.Update(tab.Url, title, folderId);
+            var existing = Bookmarks.Find(tab.Url);
+            if (existing is not null && existing.IsFavorite != favorite)
+            {
+                Bookmarks.SetFavorite(existing.Url, favorite);
+            }
+        }
+
+        Bookmarks.Save();
+        tab.IsBookmarked = true;
+        RebuildFolderList();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, "已保存收藏");
+    }
+
+    public void UpdateBookmark(string url, string title, string folderId, bool favorite)
+    {
+        Bookmarks.Update(url, title, folderId);
+        Bookmarks.SetFavorite(url, favorite);
+        Bookmarks.Save();
+        RebuildFolderList();
+        foreach (var tab in Tabs.Where(item => item.Url.Equals(url, StringComparison.OrdinalIgnoreCase)))
+        {
+            tab.IsBookmarked = true;
+        }
+
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void RemoveBookmark(Bookmark bookmark)
@@ -516,7 +1245,210 @@ public sealed class BrowserShell : INotifyPropertyChanged
             tab.IsBookmarked = false;
         }
 
-        OnPropertyChanged(nameof(Bookmarks));
+        RebuildFolderList();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ToggleFavorite(string url)
+    {
+        var bookmark = Bookmarks.Find(url);
+        if (bookmark is null)
+        {
+            return;
+        }
+
+        Bookmarks.SetFavorite(url, !bookmark.IsFavorite);
+        Bookmarks.Save();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, bookmark.IsFavorite ? "已从主页移除" : "已固定到主页");
+    }
+
+    public void MoveFavorite(string url, int delta)
+    {
+        if (Bookmarks.ReorderFavorite(url, delta))
+        {
+            Bookmarks.Save();
+            LibraryChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    // ---------------------------------------------------------- quick access
+
+    /// <summary>
+    /// Adds an explicit new-tab shortcut. Returns false when the address is not navigable or the
+    /// host already has a tile (shipped default or user shortcut).
+    /// </summary>
+    public bool AddQuickSite(string title, string url)
+    {
+        var normalized = QuickSitePolicy.NormalizeUrl(url);
+        var host = QuickSitePolicy.HostOf(normalized);
+        if (normalized.Length == 0 || host.Length == 0)
+        {
+            Toast?.Invoke(this, "请输入有效的网址");
+            return false;
+        }
+
+        if (QuickSites.Any(site => QuickSitePolicy.HostOf(site.Url).Equals(host, StringComparison.OrdinalIgnoreCase)))
+        {
+            Toast?.Invoke(this, "快捷访问里已有这个网站");
+            return false;
+        }
+
+        Settings.QuickSites.RemoveAll(site =>
+            QuickSitePolicy.HostOf(site.Url).Equals(host, StringComparison.OrdinalIgnoreCase));
+        Settings.QuickSites.Add(new QuickSite
+        {
+            Title = QuickSitePolicy.ResolveTitle(title, normalized),
+            Url = normalized,
+        });
+        Settings.HiddenQuickHosts.RemoveAll(hidden => hidden.Equals(host, StringComparison.OrdinalIgnoreCase));
+        SaveSettings();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, "已加入快捷访问");
+        return true;
+    }
+
+    public bool UpdateQuickSite(string originalUrl, string title, string url)
+    {
+        var normalized = QuickSitePolicy.NormalizeUrl(url);
+        var host = QuickSitePolicy.HostOf(normalized);
+        if (normalized.Length == 0 || host.Length == 0)
+        {
+            Toast?.Invoke(this, "请输入有效的网址");
+            return false;
+        }
+
+        // The grid is custom-then-defaults, so editing materialises the visible order: editing a
+        // shipped default has to keep its slot, and a changed URL must not leave the old tile behind.
+        var originalHost = QuickSitePolicy.HostOf(originalUrl);
+        var edited = new QuickSite
+        {
+            Title = QuickSitePolicy.ResolveTitle(title, normalized),
+            Url = normalized,
+        };
+
+        var visible = QuickSites.Select(site => site.Clone()).ToList();
+        var index = visible.FindIndex(site =>
+            QuickSitePolicy.HostOf(site.Url).Equals(originalHost, StringComparison.OrdinalIgnoreCase));
+        if (index >= 0)
+        {
+            visible[index] = edited;
+        }
+        else
+        {
+            visible.Add(edited);
+        }
+
+        visible.RemoveAll(site =>
+            !ReferenceEquals(site, edited) &&
+            QuickSitePolicy.HostOf(site.Url).Equals(host, StringComparison.OrdinalIgnoreCase));
+
+        Settings.QuickSites = visible;
+        Settings.HiddenQuickHosts.RemoveAll(hidden =>
+            hidden.Equals(host, StringComparison.OrdinalIgnoreCase) ||
+            hidden.Equals(originalHost, StringComparison.OrdinalIgnoreCase));
+        SaveSettings();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, "已更新快捷访问");
+        return true;
+    }
+
+    /// <summary>Removes a tile; removing a shipped default hides its host so it stays gone.</summary>
+    public void RemoveQuickSite(string url)
+    {
+        var host = QuickSitePolicy.HostOf(url);
+        if (host.Length == 0)
+        {
+            return;
+        }
+
+        Settings.QuickSites.RemoveAll(site =>
+            QuickSitePolicy.HostOf(site.Url).Equals(host, StringComparison.OrdinalIgnoreCase));
+        if (!Settings.HiddenQuickHosts.Contains(host, StringComparer.OrdinalIgnoreCase))
+        {
+            Settings.HiddenQuickHosts.Add(host.ToLowerInvariant());
+        }
+
+        SaveSettings();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, "已从快捷访问移除");
+    }
+
+    public void MoveQuickSite(string url, int delta)
+    {
+        var host = QuickSitePolicy.HostOf(url);
+        var visible = QuickSites.ToList();
+        var index = visible.FindIndex(site =>
+            QuickSitePolicy.HostOf(site.Url).Equals(host, StringComparison.OrdinalIgnoreCase));
+        if (index < 0 || index + delta < 0 || index + delta >= visible.Count)
+        {
+            return;
+        }
+
+        // The grid is custom-then-defaults, so a move materialises the visible order as explicit
+        // shortcuts; otherwise dragging a shipped default would be a no-op. Hidden hosts stay
+        // hidden because none of them can be part of the visible order.
+        var movable = visible.Select(site => site.Clone()).ToList();
+        if (!QuickSitePolicy.Move(movable, url, delta))
+        {
+            return;
+        }
+
+        Settings.QuickSites = movable;
+        SaveSettings();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Drops every custom shortcut and un-hides the shipped defaults.</summary>
+    public void ResetQuickSites()
+    {
+        Settings.QuickSites.Clear();
+        Settings.HiddenQuickHosts.Clear();
+        SaveSettings();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, "已恢复默认快捷访问");
+    }
+
+    public BookmarkFolder? CreateBookmarkFolder(string name)
+    {
+        var folder = Bookmarks.CreateFolder(name);
+        if (folder is null)
+        {
+            Toast?.Invoke(this, "文件夹名称为空或已存在");
+            return null;
+        }
+
+        Bookmarks.Save();
+        RebuildFolderList();
+        return folder;
+    }
+
+    public void DeleteBookmarkFolder(BookmarkFolder folder)
+    {
+        Bookmarks.DeleteFolder(folder.Id);
+        Bookmarks.Save();
+        RebuildFolderList();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RenameBookmarkFolder(BookmarkFolder folder, string name)
+    {
+        if (Bookmarks.RenameFolder(folder.Id, name))
+        {
+            Bookmarks.Save();
+            RebuildFolderList();
+        }
+    }
+
+    public void RebuildFolderList()
+    {
+        BookmarkFolders.Clear();
+        foreach (var folder in Bookmarks.Folders)
+        {
+            BookmarkFolders.Add(folder);
+        }
+
+        OnPropertyChanged(nameof(BookmarkFolders));
     }
 
     public void ClearHistory()
@@ -524,7 +1456,792 @@ public sealed class BrowserShell : INotifyPropertyChanged
         History.Clear();
         History.Save();
         OnPropertyChanged(nameof(History));
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
         Toast?.Invoke(this, "浏览历史已清除");
+    }
+
+    // -------------------------------------------------------- bookmark sync
+
+    public object BuildBookmarksSyncPayload() => BookmarkSyncPolicy.BuildPayload(Bookmarks);
+
+    public bool MergeRemoteBookmarks(string payloadJson)
+    {
+        var changed = BookmarkSyncPolicy.MergeRemote(Bookmarks, payloadJson);
+        if (changed)
+        {
+            Bookmarks.Save();
+            RebuildFolderList();
+            LibraryChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        return changed;
+    }
+
+    public void MarkBookmarksSynced(int version)
+    {
+        Bookmarks.SyncedVersion = Math.Max(0, version);
+        Bookmarks.Save();
+    }
+
+    // ---------------------------------------------------------- extensions
+
+    public int ExtensionCount => Extensions.Entries.Count;
+
+    public int PendingExtensionCount => Extensions.Pending.Count;
+
+    /// <summary>Manager rows for installed extensions followed by records synced from other devices.</summary>
+    public ObservableCollection<ExtensionRow> InstalledExtensions { get; } = new();
+
+    public string ExtensionsSummary
+    {
+        get
+        {
+            var installed = Extensions.Entries.Count;
+            var pending = Extensions.Pending.Count;
+            var text = installed == 0 ? "尚未安装扩展" : $"已安装 {installed} 个扩展";
+            return pending == 0 ? text : text + $" · {pending} 个来自其他设备";
+        }
+    }
+
+    /// <summary>Registers every enabled extension in a WebView2 profile the first time it is used.</summary>
+    private async Task ApplyRegisteredExtensionsAsync(string profileKey, CoreWebView2Profile profile)
+    {
+        _profiles[profileKey] = profile;
+        if (!_extensionsApplied.Add(profileKey))
+        {
+            return;
+        }
+
+        var changed = false;
+        foreach (var record in Extensions.Entries.ToList())
+        {
+            if (await AddToProfileAsync(record, profile).ConfigureAwait(true))
+            {
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            Extensions.Save();
+        }
+    }
+
+    /// <summary>Adds one extension to a profile and keeps the WebView2 id on the record.</summary>
+    private static async Task<bool> AddToProfileAsync(InstalledExtension record, CoreWebView2Profile profile)
+    {
+        if (!ExtensionPolicy.IsValidFolder(record.DirectoryPath))
+        {
+            record.LastError = "扩展目录或 manifest.json 不可用";
+            return false;
+        }
+
+        try
+        {
+            var extension = await profile.AddBrowserExtensionAsync(record.DirectoryPath).ConfigureAwait(true);
+            var changed = !record.WebViewId.Equals(extension.Id, StringComparison.Ordinal);
+            record.WebViewId = extension.Id;
+            record.LastError = string.Empty;
+            if (!record.Enabled && extension.IsEnabled)
+            {
+                await extension.EnableAsync(false).ConfigureAwait(true);
+            }
+            else if (record.Enabled && !extension.IsEnabled)
+            {
+                await extension.EnableAsync(true).ConfigureAwait(true);
+            }
+
+            return changed;
+        }
+        catch (Exception ex)
+        {
+            // A moved/invalid folder only costs that extension; the browser still starts.
+            record.LastError = "加载失败：" + ex.Message;
+            return false;
+        }
+    }
+
+    private InstalledExtension? RegisterExtension(
+        ExtensionManifest manifest,
+        ExtensionSourceKind source,
+        string folder,
+        string id,
+        string? webViewId = null)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var existing = Extensions.FindById(id) ?? Extensions.FindByFingerprint(
+            ExtensionPolicy.Fingerprint(manifest.Name, manifest.Version));
+        var record = existing ?? new InstalledExtension();
+        var installedAt = existing?.InstalledAtMs > 0 ? existing.InstalledAtMs : now;
+
+        record.Id = id;
+        record.Source = source;
+        record.DirectoryPath = ExtensionPolicy.SafeFullPath(folder);
+        record.RefreshFrom(manifest, now);
+        record.InstalledAtMs = installedAt;
+        if (!string.IsNullOrWhiteSpace(webViewId))
+        {
+            record.WebViewId = webViewId!;
+        }
+
+        Extensions.AddOrReplace(record);
+        Extensions.Save();
+        return record;
+    }
+
+    /// <summary>Loads an unpacked extension folder (Chrome's developer-mode install).</summary>
+    public async Task<string?> AddExtensionAsync(string folderPath)
+    {
+        var full = ExtensionPolicy.SafeFullPath(folderPath);
+        if (!ExtensionPolicy.IsValidFolder(full))
+        {
+            Toast?.Invoke(this, "所选文件夹缺少有效的 manifest.json");
+            return null;
+        }
+
+        var manifest = ExtensionManifest.Load(full);
+        if (manifest is null)
+        {
+            Toast?.Invoke(this, "manifest.json 无法解析");
+            return null;
+        }
+
+        var record = RegisterExtension(
+            manifest,
+            ExtensionSourceKind.Unpacked,
+            full,
+            ExtensionPolicy.IdForUnpacked(full))!;
+        await InstallIntoProfilesAsync(record).ConfigureAwait(true);
+        await AfterExtensionChangeAsync().ConfigureAwait(true);
+        Toast?.Invoke(this, "已加载扩展：" + manifest.Name);
+        return record.Id;
+    }
+
+    /// <summary>Installs a `.zip`/`.crx` package into the managed extension folder and loads it.</summary>
+    public async Task<string?> InstallExtensionPackageAsync(string packagePath)
+    {
+        if (!ExtensionPackage.IsPackageFile(packagePath))
+        {
+            Toast?.Invoke(this, "请选择 .zip 或 .crx 扩展程序包");
+            return null;
+        }
+
+        var result = ExtensionPackage.Install(packagePath, AppPaths.ExtensionPackagesFolder, out var error);
+        if (result is null)
+        {
+            Toast?.Invoke(this, error);
+            return null;
+        }
+
+        var record = RegisterExtension(
+            result.Manifest,
+            ExtensionSourceKind.Packaged,
+            result.FolderPath,
+            ExtensionPolicy.IdForPackage(result.Manifest.Name, Path.GetFileName(packagePath)))!;
+        await InstallIntoProfilesAsync(record).ConfigureAwait(true);
+        await AfterExtensionChangeAsync().ConfigureAwait(true);
+        Toast?.Invoke(this, "已安装扩展：" + result.Manifest.Name);
+        return record.Id;
+    }
+
+    /// <summary>
+    /// Extensions already installed in Chrome/Edge/Chromium that this browser does not have yet.
+    /// Read-only discovery; the user confirms before anything is installed.
+    /// </summary>
+    public IReadOnlyList<ChromeExtensionCandidate> DiscoverChromeExtensions()
+    {
+        var installed = Extensions.Entries
+            .Select(record => record.Fingerprint)
+            .Where(fingerprint => !string.IsNullOrWhiteSpace(fingerprint))
+            .ToList();
+        return ChromeExtensionImportPolicy.Discover(
+            ChromeExtensionImportPolicy.DefaultUserDataRoots(),
+            installed,
+            ExtensionPolicy.MaxExtensions);
+    }
+
+    /// <summary>Registers the chosen Chromium extension folders and loads them into every profile.</summary>
+    public async Task<(int Imported, int Failed)> ImportChromeExtensionsAsync(
+        IEnumerable<ChromeExtensionCandidate> candidates)
+    {
+        var imported = 0;
+        var failed = 0;
+        foreach (var candidate in candidates)
+        {
+            var manifest = ExtensionManifest.Load(candidate.FolderPath);
+            if (manifest is null ||
+                Extensions.FindByFingerprint(ExtensionPolicy.Fingerprint(manifest.Name, manifest.Version)) is not null)
+            {
+                failed++;
+                continue;
+            }
+
+            var record = RegisterExtension(
+                manifest,
+                ExtensionSourceKind.Unpacked,
+                candidate.FolderPath,
+                ExtensionPolicy.IdForUnpacked(candidate.FolderPath));
+            if (record is null)
+            {
+                failed++;
+                continue;
+            }
+
+            await InstallIntoProfilesAsync(record).ConfigureAwait(true);
+            imported++;
+        }
+
+        if (imported > 0)
+        {
+            await AfterExtensionChangeAsync().ConfigureAwait(true);
+        }
+
+        return (imported, failed);
+    }
+
+    /// <summary>
+    /// Imports a Tampermonkey/Greasemonkey <c>.user.js</c> as a first-class extension, matching
+    /// macOS: the metadata block becomes a MV3 manifest and the script a content script.
+    /// </summary>
+    public async Task<string?> InstallUserScriptAsync(string scriptPath)
+    {
+        var full = ExtensionPolicy.SafeFullPath(scriptPath);
+        if (!File.Exists(full))
+        {
+            Toast?.Invoke(this, "找不到用户脚本文件");
+            return null;
+        }
+
+        string content;
+        try
+        {
+            content = File.ReadAllText(full);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Toast?.Invoke(this, "读取用户脚本失败：" + ex.Message);
+            return null;
+        }
+
+        var fallback = Path.GetFileNameWithoutExtension(full);
+        if (fallback.EndsWith(".user", StringComparison.OrdinalIgnoreCase))
+        {
+            fallback = Path.GetFileNameWithoutExtension(fallback);
+        }
+
+        var result = UserScriptParser.Install(
+            content, fallback, AppPaths.ExtensionPackagesFolder, out var error);
+        if (result is null)
+        {
+            Toast?.Invoke(this, error);
+            return null;
+        }
+
+        // UserScriptParser.Install names the folder with the canonical id.
+        var id = Path.GetFileName(result.FolderPath);
+        var record = RegisterExtension(
+            result.Manifest, ExtensionSourceKind.UserScript, result.FolderPath, id)!;
+        await InstallIntoProfilesAsync(record).ConfigureAwait(true);
+        await AfterExtensionChangeAsync().ConfigureAwait(true);
+        Toast?.Invoke(this, "已导入用户脚本：" + result.Manifest.Name);
+        return record.Id;
+    }
+
+    private async Task InstallIntoProfilesAsync(InstalledExtension record)
+    {
+        foreach (var profile in _profiles.Values.Distinct())
+        {
+            try
+            {
+                await AddToProfileAsync(record, profile).ConfigureAwait(true);
+            }
+            catch (Exception)
+            {
+                // Another profile may be in a transient state; the next activation retries.
+            }
+        }
+
+        Extensions.Save();
+    }
+
+    /// <summary>Re-reads manifest.json and re-registers the extension so edits take effect.</summary>
+    public async Task ReloadExtensionAsync(string id)
+    {
+        var record = Extensions.FindById(id);
+        if (record is null)
+        {
+            return;
+        }
+
+        var manifest = ExtensionManifest.Load(record.DirectoryPath);
+        if (manifest is null)
+        {
+            record.LastError = "manifest.json 无法解析";
+            Extensions.Save();
+            await RefreshExtensionsAsync().ConfigureAwait(true);
+            Toast?.Invoke(this, record.LastError);
+            return;
+        }
+
+        record.RefreshFrom(manifest, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        foreach (var profile in _profiles.Values.Distinct())
+        {
+            try
+            {
+                var extensions = await profile.GetBrowserExtensionsAsync().ConfigureAwait(true);
+                var runtime = extensions.FirstOrDefault(item =>
+                    item.Id.Equals(record.WebViewId, StringComparison.Ordinal));
+                if (runtime is not null)
+                {
+                    await runtime.RemoveAsync().ConfigureAwait(true);
+                }
+
+                await AddToProfileAsync(record, profile).ConfigureAwait(true);
+            }
+            catch (Exception)
+            {
+                // Reload is best effort; a failure is reported through lastError.
+            }
+        }
+
+        Extensions.Save();
+        await AfterExtensionChangeAsync().ConfigureAwait(true);
+        Toast?.Invoke(this, "已重新加载扩展");
+    }
+
+    public async Task RefreshExtensionsAsync()
+    {
+        InstalledExtensions.Clear();
+        var profiles = _profiles.Values.Distinct().ToList();
+        var runtimeState = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var profile in profiles)
+        {
+            try
+            {
+                foreach (var extension in await profile.GetBrowserExtensionsAsync().ConfigureAwait(true))
+                {
+                    runtimeState[extension.Id] = extension.IsEnabled;
+                }
+            }
+            catch (Exception)
+            {
+                // Extensions are optional; an unsupported runtime simply shows manifest metadata.
+            }
+        }
+
+        foreach (var record in Extensions.Entries)
+        {
+            // Prefer the live runtime state; a record that has not been registered yet keeps its
+            // persisted choice so the toggle does not flip on the next refresh.
+            var runtimeEnabled = record.Enabled;
+            if (record.WebViewId.Length > 0 &&
+                runtimeState.TryGetValue(record.WebViewId, out var liveEnabled))
+            {
+                runtimeEnabled = liveEnabled;
+            }
+
+            InstalledExtensions.Add(BuildRow(record, runtimeEnabled));
+        }
+
+        foreach (var record in Extensions.Pending)
+        {
+            InstalledExtensions.Add(BuildRow(record, record.Enabled));
+        }
+
+        OnPropertyChanged(nameof(ExtensionCount));
+        OnPropertyChanged(nameof(PendingExtensionCount));
+        OnPropertyChanged(nameof(ExtensionsSummary));
+    }
+
+    private static ExtensionRow BuildRow(InstalledExtension record, bool runtimeEnabled) => new()
+    {
+        Id = record.Id,
+        Name = record.Name,
+        Version = record.Version,
+        Description = record.Description,
+        Detail = record.DetailLabel,
+        Source = record.SourceLabel,
+        Initial = record.Initial,
+        Icon = ExtensionIconCache.Load(record.ResolveIconPath()),
+        IsEnabled = runtimeEnabled,
+        IsPending = record.IsPending,
+        FolderPath = record.DirectoryPath,
+        PermissionsText = string.Join("\n", DescribePermissions(record)),
+        SiteAccessText = DescribeSiteAccess(record),
+        WebViewId = record.WebViewId,
+        LastError = record.LastError,
+        CanRemove = !record.IsPending,
+    };
+
+    private static IEnumerable<string> DescribePermissions(InstalledExtension record)
+    {
+        var hosts = record.HostPermissions;
+        if (hosts.Any(pattern =>
+                pattern.Equals("<all_urls>", StringComparison.OrdinalIgnoreCase) ||
+                pattern.Equals("*://*/*", StringComparison.OrdinalIgnoreCase)))
+        {
+            yield return "读取和更改您在所有网站上的数据";
+        }
+        else if (hosts.Count > 0)
+        {
+            yield return "读取和更改您在指定网站上的数据（" + string.Join("、", hosts.Take(3)) + "）";
+        }
+
+        foreach (var permission in record.Permissions)
+        {
+            var text = permission switch
+            {
+                "storage" => "在本地存储扩展配置与偏好数据",
+                "tabs" => "访问浏览器标签页的标题与网址状态",
+                "activeTab" => "在您点击扩展时临时访问当前活跃标签页",
+                "scripting" => "向当前页面动态注入脚本或自定义样式",
+                "contextMenus" => "在网页右键上下文菜单中添加快捷操作",
+                "notifications" => "显示桌面通知提示",
+                "declarativeNetRequest" or "declarativeNetRequestWithHostAccess" or "webRequest" =>
+                    "拦截或优化网页网络请求规则",
+                "clipboardWrite" or "clipboardRead" => "读写系统剪贴板文本内容",
+                "cookies" => "读取或修改网站 Cookie",
+                _ => string.Empty,
+            };
+            if (text.Length > 0)
+            {
+                yield return text;
+            }
+        }
+
+        if (hosts.Count == 0 && record.Permissions.Count == 0)
+        {
+            yield return "无需特殊系统权限（仅在您调用时运行）";
+        }
+    }
+
+    private static string DescribeSiteAccess(InstalledExtension record)
+    {
+        if (record.IsPending)
+        {
+            return "尚未在本机安装";
+        }
+
+        var hosts = record.HostPermissions;
+        if (hosts.Count == 0)
+        {
+            return "仅在点击扩展时访问当前页面";
+        }
+
+        if (hosts.Any(pattern =>
+                pattern.Equals("<all_urls>", StringComparison.OrdinalIgnoreCase) ||
+                pattern.Equals("*://*/*", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "在所有网站上读取和更改数据";
+        }
+
+        var sample = string.Join("、", hosts.Take(3));
+        return hosts.Count > 3 ? $"在指定网站上读取和更改数据（{sample} 等）" : $"在指定网站上读取和更改数据（{sample}）";
+    }
+
+    /// <summary>Mirrors the runtime enable state onto the registry so it survives a restart.</summary>
+    public async Task SetExtensionEnabledAsync(string id, bool enabled)
+    {
+        var record = Extensions.FindById(id);
+        if (record is null)
+        {
+            return;
+        }
+
+        record.Enabled = enabled;
+        record.UpdatedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        foreach (var profile in _profiles.Values.Distinct())
+        {
+            try
+            {
+                var extensions = await profile.GetBrowserExtensionsAsync().ConfigureAwait(true);
+                var runtime = extensions.FirstOrDefault(item =>
+                    item.Id.Equals(record.WebViewId, StringComparison.Ordinal));
+                if (runtime is not null)
+                {
+                    await runtime.EnableAsync(enabled).ConfigureAwait(true);
+                }
+            }
+            catch (Exception)
+            {
+                // Ignore profiles that are being torn down.
+            }
+        }
+
+        Extensions.Save();
+        await RefreshExtensionsAsync().ConfigureAwait(true);
+        ExtensionStateChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, enabled ? "扩展已启用" : "扩展已停用");
+    }
+
+    public async Task RemoveExtensionAsync(string id)
+    {
+        var record = Extensions.FindById(id);
+        if (record is null)
+        {
+            return;
+        }
+
+        foreach (var profile in _profiles.Values.Distinct())
+        {
+            try
+            {
+                var extensions = await profile.GetBrowserExtensionsAsync().ConfigureAwait(true);
+                foreach (var runtime in extensions.Where(item =>
+                             item.Id.Equals(record.WebViewId, StringComparison.Ordinal) ||
+                             item.Name.Equals(record.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    await runtime.RemoveAsync().ConfigureAwait(true);
+                }
+            }
+            catch (Exception)
+            {
+                // Removing from a dead profile is a no-op.
+            }
+        }
+
+        Extensions.Remove(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        Extensions.Save();
+
+        // Only packages we unpacked ourselves are ours to delete; never touch a developer folder.
+        if (record.Source == ExtensionSourceKind.Packaged &&
+            record.DirectoryPath.StartsWith(
+                Path.GetFullPath(AppPaths.ExtensionPackagesFolder) + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                Directory.Delete(record.DirectoryPath, recursive: true);
+            }
+            catch (Exception)
+            {
+                // A locked file is cleaned up by the next install.
+            }
+        }
+
+        // Removing an extension does not reload the page: Chrome waits for the next navigation,
+        // and a reload here would interrupt a page the user is reading right now.
+        await RefreshExtensionsAsync().ConfigureAwait(true);
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        ExtensionStateChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, "已移除扩展");
+    }
+
+    private async Task AfterExtensionChangeAsync()
+    {
+        await RefreshExtensionsAsync().ConfigureAwait(true);
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        ExtensionStateChanged?.Invoke(this, EventArgs.Empty);
+        if (_activeTab is { IsHome: false } active)
+        {
+            active.Core?.Reload();
+        }
+    }
+
+    // ---------------------------------------------------- extension sync
+
+    public object BuildExtensionsSyncPayload() =>
+        ExtensionSyncPolicy.BuildPayload(Extensions, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    private string BuildExtensionsSyncPayloadJson() =>
+        System.Text.Json.JsonSerializer.Serialize(
+            BuildExtensionsSyncPayload(), ZhuoBrowser.Core.Storage.JsonStore.Options);
+
+    /// <summary>Merges the remote extensions scope, applies synced choices and tracks pending ones.</summary>
+    public bool MergeRemoteExtensions(string payloadJson)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var local = ExtensionSyncPolicy.Parse(BuildExtensionsSyncPayloadJson(), now);
+        var remote = ExtensionSyncPolicy.Parse(payloadJson, now);
+        var merged = ExtensionSyncPolicy.Merge(local, remote, now);
+        var result = ExtensionSyncPolicy.Apply(Extensions, merged, now);
+        if (result.Changed)
+        {
+            Extensions.Save();
+            _ = ApplySyncedExtensionStateAsync();
+        }
+
+        return result.Changed;
+    }
+
+    /// <summary>Pushes synced enabled/disabled choices into the live WebView2 profiles.</summary>
+    private async Task ApplySyncedExtensionStateAsync()
+    {
+        foreach (var record in Extensions.Entries.ToList())
+        {
+            foreach (var profile in _profiles.Values.Distinct())
+            {
+                try
+                {
+                    var extensions = await profile.GetBrowserExtensionsAsync().ConfigureAwait(true);
+                    var runtime = extensions.FirstOrDefault(item =>
+                        item.Id.Equals(record.WebViewId, StringComparison.Ordinal));
+                    if (runtime is not null && runtime.IsEnabled != record.Enabled)
+                    {
+                        await runtime.EnableAsync(record.Enabled).ConfigureAwait(true);
+                    }
+                }
+                catch (Exception)
+                {
+                    // The next profile activation re-applies the registry.
+                }
+            }
+        }
+
+        await RefreshExtensionsAsync().ConfigureAwait(true);
+    }
+
+    public void MarkExtensionsSynced(int version)
+    {
+        Extensions.SyncedVersion = Math.Max(0, version);
+        Extensions.Save();
+    }
+
+    // ---------------------------------------------------------- reading list
+
+    public int ReadingCount => ReadingList.Count;
+
+    public int UnreadReadingCount => ReadingList.UnreadCount;
+
+    /// <summary>Runs the shared capture script, stores the article and writes its offline page.</summary>
+    public async Task<ReadingArticle?> CaptureReadingAsync(BrowserTab tab)
+    {
+        if (tab.IsHome || tab.Core is not { } core)
+        {
+            Toast?.Invoke(this, "请先打开一篇文章");
+            return null;
+        }
+
+        if (string.IsNullOrEmpty(Scripts.ArticleCapture))
+        {
+            Toast?.Invoke(this, "文章捕获脚本缺失");
+            return null;
+        }
+
+        try
+        {
+            var raw = await core.ExecuteScriptAsync(Scripts.ArticleCapture);
+            var payload = ReadingArticlePolicy.Parse(UnwrapScriptString(raw));
+            if (payload is null || !payload.HasContent)
+            {
+                Toast?.Invoke(this, "此页无法提取正文");
+                return null;
+            }
+
+            var article = ReadingArticlePolicy.CreateArticle(
+                payload, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var replaced = ReadingList.Find(article.SourceUrl) is not null ||
+                           ReadingList.Find(article.CanonicalUrl) is not null;
+            ReadingList.AddOrReplace(article);
+            ReadingList.Save();
+            WriteOfflineArticle(article);
+            LibraryChanged?.Invoke(this, EventArgs.Empty);
+            Toast?.Invoke(this, replaced ? "已更新稍后阅读" : "已保存到稍后阅读");
+            OnPropertyChanged(nameof(ReadingCount));
+            OnPropertyChanged(nameof(UnreadReadingCount));
+            return article;
+        }
+        catch (Exception)
+        {
+            Toast?.Invoke(this, "保存文章失败");
+            return null;
+        }
+    }
+
+    public string ArticlePath(ReadingArticle article) =>
+        Path.Combine(AppPaths.ArticlesFolder, ReadingArticlePolicy.FileNameFor(article));
+
+    private void WriteOfflineArticle(ReadingArticle article)
+    {
+        Directory.CreateDirectory(AppPaths.ArticlesFolder);
+        File.WriteAllText(
+            ArticlePath(article),
+            ReadingArticlePolicy.BuildOfflineHtml(article, ReadingSettings.From(Settings.Reader)));
+    }
+
+    public async Task OpenReadingArticleAsync(ReadingArticle article)
+    {
+        var path = ArticlePath(article);
+        if (!File.Exists(path))
+        {
+            // The JSON survived but the HTML did not (manual cleanup). Rebuild it from the store.
+            try
+            {
+                WriteOfflineArticle(article);
+            }
+            catch (Exception)
+            {
+                Toast?.Invoke(this, "离线文章文件已丢失");
+                return;
+            }
+        }
+
+        if (article.ReadAtUnix == 0)
+        {
+            ReadingList.MarkRead(article.Id);
+            ReadingList.Save();
+            OnPropertyChanged(nameof(UnreadReadingCount));
+            LibraryChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        await NewTabAsync(new Uri(path).AbsoluteUri).ConfigureAwait(true);
+    }
+
+    public void RemoveReadingArticle(ReadingArticle article)
+    {
+        ReadingList.Remove(article.Id);
+        ReadingList.Save();
+        try
+        {
+            File.Delete(ArticlePath(article));
+        }
+        catch (IOException)
+        {
+            // A locked file only costs disk space; the row is already gone.
+        }
+
+        OnPropertyChanged(nameof(ReadingCount));
+        OnPropertyChanged(nameof(UnreadReadingCount));
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void MarkReadingRead(ReadingArticle article, bool read)
+    {
+        ReadingList.MarkRead(article.Id, read);
+        ReadingList.Save();
+        OnPropertyChanged(nameof(UnreadReadingCount));
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void MarkAllReadingRead()
+    {
+        var count = ReadingList.MarkAllRead();
+        ReadingList.Save();
+        OnPropertyChanged(nameof(UnreadReadingCount));
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, count == 0 ? "没有未读文章" : $"已标记 {count} 篇为已读");
+    }
+
+    public void ClearReadingList()
+    {
+        foreach (var article in ReadingList.Entries.ToList())
+        {
+            try
+            {
+                File.Delete(ArticlePath(article));
+            }
+            catch (IOException)
+            {
+                // Best effort; clearing the list is the user-visible contract.
+            }
+        }
+
+        ReadingList.Clear();
+        ReadingList.Save();
+        OnPropertyChanged(nameof(ReadingCount));
+        OnPropertyChanged(nameof(UnreadReadingCount));
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, "已清空稍后阅读");
     }
 
     // ------------------------------------------------------------ settings
@@ -539,6 +2256,73 @@ public sealed class BrowserShell : INotifyPropertyChanged
         ApplyPreferredColorScheme();
     }
 
+    /// <summary>Profiles partition cookies/cache/login state. Switching only affects new tabs; an
+    /// already-open page keeps the partition it was created with.</summary>
+    public bool SetActiveProfile(string name)
+    {
+        var clean = ProfilePolicy.Sanitize(name);
+        var match = Settings.Profiles.FirstOrDefault(item =>
+            item.Equals(clean, StringComparison.OrdinalIgnoreCase));
+        if (match is null || match == Settings.ActiveProfile)
+        {
+            return false;
+        }
+
+        Settings.ActiveProfile = match;
+        SaveSettings();
+        OnPropertyChanged(nameof(ActiveProfile));
+        OnPropertyChanged(nameof(ProfileInitial));
+        OnPropertyChanged(nameof(Settings));
+        Toast?.Invoke(this, $"新标签页将使用「{match}」个人资料");
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public bool CreateProfile(string name)
+    {
+        if (!ProfilePolicy.CanCreate(name, Settings.Profiles))
+        {
+            Toast?.Invoke(this, "资料名称为空、重复或数量已达上限");
+            return false;
+        }
+
+        var clean = ProfilePolicy.Sanitize(name);
+        Settings.Profiles.Add(clean);
+        Settings.ActiveProfile = clean;
+        SaveSettings();
+        OnPropertyChanged(nameof(ActiveProfile));
+        OnPropertyChanged(nameof(ProfileInitial));
+        OnPropertyChanged(nameof(Settings));
+        Toast?.Invoke(this, $"已创建个人资料「{clean}」");
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public bool RemoveProfile(string name)
+    {
+        var match = Settings.Profiles.FirstOrDefault(item =>
+            item.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (match is null || match == ProfilePolicy.DefaultName || Settings.Profiles.Count <= 1)
+        {
+            Toast?.Invoke(this, "默认资料不能删除");
+            return false;
+        }
+
+        Settings.Profiles.Remove(match);
+        if (Settings.ActiveProfile.Equals(match, StringComparison.OrdinalIgnoreCase))
+        {
+            Settings.ActiveProfile = ProfilePolicy.ResolveActive(ProfilePolicy.DefaultName, Settings.Profiles);
+        }
+
+        SaveSettings();
+        OnPropertyChanged(nameof(ActiveProfile));
+        OnPropertyChanged(nameof(ProfileInitial));
+        OnPropertyChanged(nameof(Settings));
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, $"已移除个人资料「{match}」，新标签页改用「{Settings.ActiveProfile}」");
+        return true;
+    }
+
     public void SetSearchEngine(SearchEngine engine)
     {
         Settings.Engine = engine;
@@ -551,22 +2335,243 @@ public sealed class BrowserShell : INotifyPropertyChanged
     {
         Settings.LiveTabBudget = Math.Clamp(budget, BrowserSettings.MinLiveTabBudget, BrowserSettings.MaxLiveTabBudget);
         SaveSettings();
-        EnforceLiveBudget();
+        _ = EnforceResidencyAsync();
+        OnPropertyChanged(nameof(Settings));
+        OnPropertyChanged(nameof(MemoryStateLabel));
+    }
+
+    public void SetMemorySaver(bool enabled)
+    {
+        Settings.TabHibernationEnabled = enabled;
+        SaveSettings();
+        if (enabled)
+        {
+            _ = EnforceResidencyAsync();
+        }
+        else
+        {
+            // Turning the opt-in mode off restores the resident contract: wake what it froze.
+            _ = WakeAllHibernatedAsync();
+        }
+
+        OnPropertyChanged(nameof(Settings));
+        OnPropertyChanged(nameof(MemoryStateLabel));
+        Toast?.Invoke(this, enabled ? "已开启内存节省模式，后台标签会冻结" : "已关闭内存节省模式，所有标签常驻");
+    }
+
+    private async Task WakeAllHibernatedAsync()
+    {
+        foreach (var tab in Tabs.Where(item => item.IsHibernated && !item.IsHome).ToList())
+        {
+            try
+            {
+                await EnsureViewAsync(tab).ConfigureAwait(true);
+                NavigateCoreIfNeeded(tab);
+                tab.IsHibernated = false;
+                tab.IsStale = false;
+            }
+            catch (Exception)
+            {
+                // A tab with no host may fail to rebuild; the next activation retries.
+            }
+        }
+
+        UpdateVisibility();
+        OnPropertyChanged(nameof(LiveTabCount));
+        OnPropertyChanged(nameof(MemoryStateLabel));
+    }
+
+    public void SetTrackingPrevention(TrackingPreventionLevel level)
+    {
+        Settings.TrackingPrevention = level;
+        SaveSettings();
+        foreach (var tab in Tabs)
+        {
+            if (tab.Core is { } core)
+            {
+                core.Profile.PreferredTrackingPreventionLevel =
+                    (CoreWebView2TrackingPreventionLevel)SecurityPolicy.WebViewTrackingLevel(level);
+            }
+        }
+
         OnPropertyChanged(nameof(Settings));
     }
 
+    public void SetSecureConnections(bool enabled)
+    {
+        Settings.AlwaysUseSecureConnections = enabled;
+        SaveSettings();
+        Toast?.Invoke(this, enabled ? "已启用 HTTPS 优先" : "已关闭 HTTPS 优先");
+    }
+
+    public void SetDoNotTrack(bool enabled)
+    {
+        Settings.SendDoNotTrack = enabled;
+        SaveSettings();
+    }
+
+    public void SetAutofill(bool enabled)
+    {
+        Settings.AutofillEnabled = enabled;
+        SaveSettings();
+        foreach (var tab in Tabs)
+        {
+            if (tab.Core is { } core)
+            {
+                core.Profile.IsGeneralAutofillEnabled = enabled;
+                core.Profile.IsPasswordAutosaveEnabled = enabled;
+            }
+        }
+    }
+
+    public void SetClearOnExit(bool enabled)
+    {
+        Settings.ClearOnExit = enabled;
+        SaveSettings();
+    }
+
+    public void SetRestoreSession(bool enabled)
+    {
+        Settings.RestoreSessionOnLaunch = enabled;
+        SaveSettings();
+    }
+
+    public void SetShowQuickSites(bool enabled)
+    {
+        Settings.ShowQuickSites = enabled;
+        SaveSettings();
+    }
+
+    public void SetAddressSuggestions(bool enabled)
+    {
+        Settings.AddressSuggestionsEnabled = enabled;
+        SaveSettings();
+    }
+
+    public void SetWallpaper(WallpaperMode mode, string path, string? bingDate = null)
+    {
+        Settings.WallpaperMode = mode;
+        Settings.WallpaperPath = path ?? string.Empty;
+        if (bingDate is not null)
+        {
+            Settings.BingWallpaperDate = bingDate;
+        }
+
+        SaveSettings();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Stores the downloaded archive metadata and makes it the active start-page image.</summary>
+    public void ApplyBingWallpaper(BingWallpaper wallpaper, string filePath)
+    {
+        var record = BingWallpapers.AddOrReplace(new BingWallpaperRecord
+        {
+            Date = wallpaper.Date,
+            Title = wallpaper.Title,
+            Copyright = wallpaper.Copyright,
+            ImageUrl = wallpaper.ImageUrl,
+            FilePath = filePath,
+            DownloadedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+        });
+        BingWallpapers.Save();
+        SetWallpaper(WallpaperMode.Bing, record.FilePath, record.Date);
+        Toast?.Invoke(this, "已应用必应壁纸：" + BingWallpaperPolicy.DisplayDate(record.Date));
+    }
+
+    public void RememberBingArchive(IEnumerable<BingWallpaper> wallpapers)
+    {
+        foreach (var wallpaper in wallpapers)
+        {
+            var existing = BingWallpapers.Find(wallpaper.Date);
+            BingWallpapers.AddOrReplace(new BingWallpaperRecord
+            {
+                Date = wallpaper.Date,
+                Title = wallpaper.Title,
+                Copyright = wallpaper.Copyright,
+                ImageUrl = wallpaper.ImageUrl,
+                FilePath = existing?.FilePath ?? string.Empty,
+                DownloadedAtUnix = existing?.DownloadedAtUnix ?? 0,
+            });
+        }
+
+        BingWallpapers.Save();
+        OnPropertyChanged(nameof(BingWallpapers));
+    }
+
     public IReadOnlyList<OmniSuggestion> Suggest(string input) =>
-        OmniSuggestions.Build(input, History.Entries, Bookmarks.Entries, Settings.Engine);
+        Settings.AddressSuggestionsEnabled
+            ? OmniSuggestions.Build(input, History.Entries, Bookmarks.Entries, Settings.Engine)
+            : new List<OmniSuggestion>();
 
     public void SaveSettings()
     {
+        Settings.UpdatedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         BrowserSettings.Normalize(Settings);
         JsonStore.Save(AppPaths.SettingsPath, Settings);
+    }
+
+    /// <summary>Applies a cloud settings document without marking it as a new local edit.</summary>
+    public bool ApplyRemoteSettingsPayload(string payloadJson)
+    {
+        var (changed, _) = SettingsSyncPolicy.ApplyRemote(Settings, payloadJson);
+        if (!changed)
+        {
+            return false;
+        }
+
+        BrowserSettings.Normalize(Settings);
+        JsonStore.Save(AppPaths.SettingsPath, Settings);
+        OnPropertyChanged(nameof(Settings));
+        OnPropertyChanged(nameof(AdsBlockEnabled));
+        OnPropertyChanged(nameof(MemoryStateLabel));
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public object BuildSettingsSyncPayload() =>
+        SettingsSyncPolicy.BuildPayload(
+            Settings, Settings.UpdatedAtMs > 0
+                ? Settings.UpdatedAtMs
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    public void MarkSettingsSynced(int version)
+    {
+        Settings.SyncedSettingsVersion = Math.Max(0, version);
+        BrowserSettings.Normalize(Settings);
+        JsonStore.Save(AppPaths.SettingsPath, Settings);
+    }
+
+    public void ApplyRuntimeSettings()
+    {
+        SaveSettings();
+        foreach (var tab in Tabs)
+        {
+            if (tab.Core is { } core)
+            {
+                core.Profile.PreferredTrackingPreventionLevel =
+                    (CoreWebView2TrackingPreventionLevel)SecurityPolicy.WebViewTrackingLevel(Settings.TrackingPrevention);
+            }
+        }
+
+        ApplyPreferredColorScheme();
+        OnPropertyChanged(nameof(Settings));
+        OnPropertyChanged(nameof(MemoryStateLabel));
     }
 
     // ------------------------------------------------------------- find bar
 
     public bool FindSupported => _activeTab?.Core is not null;
+
+    public bool FindCaseSensitive { get; private set; }
+
+    public void SetFindCaseSensitive(bool value)
+    {
+        FindCaseSensitive = value;
+        if (_activeTab?.Core is { } core && core.Find.MatchCount > 0)
+        {
+            StopFind();
+        }
+    }
 
     public void Find(string term, bool forward = true)
     {
@@ -580,7 +2585,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
         var options = core.Environment.CreateFindOptions();
         options.FindTerm = term;
         options.ShouldHighlightAllMatches = true;
-        options.IsCaseSensitive = false;
+        options.IsCaseSensitive = FindCaseSensitive;
         _ = find.StartAsync(options);
     }
 
@@ -608,6 +2613,177 @@ public sealed class BrowserShell : INotifyPropertyChanged
         }
     }
 
+    // --------------------------------------------------------------- print
+
+    public void PrintActive()
+    {
+        if (_activeTab?.Core is { } core)
+        {
+            core.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);
+        }
+        else
+        {
+            Toast?.Invoke(this, "请先打开网页");
+        }
+    }
+
+    public void SavePageActive()
+    {
+        if (_activeTab?.Core is { } core)
+        {
+            _ = core.ShowSaveAsUIAsync();
+        }
+        else
+        {
+            Toast?.Invoke(this, "请先打开网页");
+        }
+    }
+
+    // ------------------------------------------------------------- downloads
+
+    private void RestoreDownloads()
+    {
+        Downloads.Clear();
+        foreach (var record in DownloadsStore.Entries)
+        {
+            if (record.State is DownloadState.Downloading or DownloadState.Paused)
+            {
+                // WebView2 downloads cannot be resumed in a new process.
+                record.State = DownloadState.Failed;
+                record.ErrorMessage = "上次退出时下载未完成";
+            }
+
+            Downloads.Add(new DownloadRow(record));
+        }
+
+        OnPropertyChanged(nameof(DownloadCount));
+        OnPropertyChanged(nameof(ActiveDownloadCount));
+    }
+
+    public int DownloadCount => Downloads.Count;
+
+    public int ActiveDownloadCount => Downloads.Count(row => row.CanPause || row.CanResume);
+
+    public void PauseDownload(DownloadRow row)
+    {
+        try
+        {
+            row.Operation?.Pause();
+            row.Record.State = DownloadState.Paused;
+            row.Record.IsUserPaused = true;
+            row.Refresh();
+            SaveDownloadsSoon();
+        }
+        catch (Exception)
+        {
+            Toast?.Invoke(this, "无法暂停下载");
+        }
+    }
+
+    public void ResumeDownload(DownloadRow row)
+    {
+        try
+        {
+            row.Operation?.Resume();
+            row.Record.State = DownloadState.Downloading;
+            row.Record.IsUserPaused = false;
+            row.Refresh();
+            SaveDownloadsSoon();
+        }
+        catch (Exception)
+        {
+            Toast?.Invoke(this, "无法继续下载");
+        }
+    }
+
+    public void CancelDownload(DownloadRow row)
+    {
+        try
+        {
+            row.Operation?.Cancel();
+            row.Record.State = DownloadState.Cancelled;
+            row.Record.IsUserPaused = false;
+            row.Record.CompletedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            row.Refresh();
+            SaveDownloadsSoon();
+        }
+        catch (Exception)
+        {
+            Toast?.Invoke(this, "无法取消下载");
+        }
+    }
+
+    public void RemoveDownload(DownloadRow row)
+    {
+        DownloadsStore.Remove(row.Id);
+        Downloads.Remove(row);
+        DownloadsStore.Save();
+        OnPropertyChanged(nameof(DownloadCount));
+        OnPropertyChanged(nameof(ActiveDownloadCount));
+    }
+
+    public void ClearFinishedDownloads()
+    {
+        var removed = Downloads.Where(row => !row.CanPause && !row.CanResume).ToList();
+        if (removed.Count == 0)
+        {
+            Toast?.Invoke(this, "没有可清除的下载记录");
+            return;
+        }
+
+        foreach (var row in removed)
+        {
+            DownloadsStore.Remove(row.Id);
+            Downloads.Remove(row);
+        }
+
+        DownloadsStore.Save();
+        OnPropertyChanged(nameof(DownloadCount));
+        OnPropertyChanged(nameof(ActiveDownloadCount));
+        Toast?.Invoke(this, "已清除下载记录");
+    }
+
+    public void OpenDownload(DownloadRow row)
+    {
+        try
+        {
+            if (!File.Exists(row.Record.FilePath))
+            {
+                Toast?.Invoke(this, "文件已被移动或删除");
+                return;
+            }
+
+            Process.Start(new ProcessStartInfo { FileName = row.Record.FilePath, UseShellExecute = true });
+        }
+        catch (Exception)
+        {
+            Toast?.Invoke(this, "无法打开文件");
+        }
+    }
+
+    public void ShowDownloadInFolder(DownloadRow row)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = "/select,\"" + row.Record.FilePath + "\"",
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception)
+        {
+            Toast?.Invoke(this, "无法打开下载文件夹");
+        }
+    }
+
+    public void SaveDownloadsSoon()
+    {
+        _downloadSaveTimer.Stop();
+        _downloadSaveTimer.Start();
+    }
+
     // --------------------------------------------------------------- webview
 
     private async Task<CoreWebView2Environment> GetEnvironmentAsync()
@@ -625,7 +2801,10 @@ public sealed class BrowserShell : INotifyPropertyChanged
             }
         }
 
-        _environmentTask = CoreWebView2Environment.CreateAsync(null, AppPaths.UserDataFolder);
+        _environmentTask = CoreWebView2Environment.CreateAsync(
+            null,
+            AppPaths.UserDataFolder,
+            new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = true });
         return await _environmentTask.ConfigureAwait(true);
     }
 
@@ -636,7 +2815,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
             return;
         }
 
-        if (_contentHost is null)
+        if (HostForPane(tab.PaneIndex >= 0 ? tab.PaneIndex : _activePane) is not { } host)
         {
             throw new InvalidOperationException("ContentHost must be assigned before a tab can go live.");
         }
@@ -648,34 +2827,57 @@ public sealed class BrowserShell : INotifyPropertyChanged
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
-        _contentHost.Children.Add(view);
+        host.Children.Add(view);
 
         try
         {
+            var options = environment.CreateCoreWebView2ControllerOptions();
             if (tab.IsPrivate)
             {
-                var options = environment.CreateCoreWebView2ControllerOptions();
                 options.IsInPrivateModeEnabled = true;
-                await view.EnsureCoreWebView2Async(environment, options).ConfigureAwait(true);
             }
-            else
+            else if (ProfilePolicy.RuntimeProfileName(tab.ProfileName, ProfilePolicy.DefaultName) is { } runtimeProfile)
             {
-                await view.EnsureCoreWebView2Async(environment).ConfigureAwait(true);
+                options.ProfileName = runtimeProfile;
             }
+
+            await view.EnsureCoreWebView2Async(environment, options).ConfigureAwait(true);
         }
         catch (Exception)
         {
-            _contentHost.Children.Remove(view);
+            host.Children.Remove(view);
             view.Dispose();
             throw;
         }
 
         tab.View = view;
         tab.IsHibernated = false;
+        tab.IsStale = false;
         tab.IsCrashed = false;
+        if (tab.Favicon is null)
+        {
+            tab.Favicon = FaviconCache.Load(tab.Url);
+        }
+
         ConfigureCore(tab, view.CoreWebView2);
+        if (tab.Core is { } core)
+        {
+            core.IsMuted = tab.IsMuted;
+            await ApplyRegisteredExtensionsAsync(tab.ProfileName, core.Profile).ConfigureAwait(true);
+        }
+
+        try
+        {
+            view.ZoomFactor = SiteZoomPolicy.Clamp(tab.Zoom);
+        }
+        catch (Exception)
+        {
+            // Old WebView2 runtimes can reject a zoom before the first navigation; retry on load.
+        }
+
         UpdateVisibility();
-        EnforceLiveBudget();
+        OnPropertyChanged(nameof(LiveTabCount));
+        OnPropertyChanged(nameof(MemoryStateLabel));
     }
 
     private void ConfigureCore(BrowserTab tab, CoreWebView2 core)
@@ -689,21 +2891,51 @@ public sealed class BrowserShell : INotifyPropertyChanged
         core.Settings.IsGeneralAutofillEnabled = false;
         core.Settings.IsSwipeNavigationEnabled = false;
         core.Settings.UserAgent = tab.IsDesktop ? ReaderScriptBuilder.DesktopUserAgent : string.Empty;
+        core.Profile.IsGeneralAutofillEnabled = Settings.AutofillEnabled;
+        core.Profile.IsPasswordAutosaveEnabled = Settings.AutofillEnabled;
+        core.Profile.PreferredTrackingPreventionLevel =
+            (CoreWebView2TrackingPreventionLevel)SecurityPolicy.WebViewTrackingLevel(Settings.TrackingPrevention);
+        _profile = core.Profile;
         ApplyPreferredColorScheme(core);
 
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
 
         core.WebResourceRequested += (_, e) => OnWebResourceRequested(tab, core, e);
-        core.NavigationStarting += (_, e) => OnNavigationStarting(tab, e);
+        core.NavigationStarting += (_, e) => OnNavigationStarting(tab, core, e);
         core.NavigationCompleted += (_, e) => OnNavigationCompleted(tab, core, e);
         core.SourceChanged += (_, _) => OnSourceChanged(tab, core);
         core.HistoryChanged += (_, _) => UpdateHistoryCapability(tab, core);
         core.DocumentTitleChanged += (_, _) => OnDocumentTitleChanged(tab, core);
         core.NewWindowRequested += (_, e) => OnNewWindowRequested(tab, e);
-        core.DownloadStarting += (_, e) => OnDownloadStarting(tab, e);
+        core.DownloadStarting += (_, e) => HandleDownloadStarting(e);
         core.PermissionRequested += (_, e) => OnPermissionRequested(tab, e);
         core.ProcessFailed += (_, e) => OnProcessFailed(tab, e);
+        core.FaviconChanged += (_, _) => _ = OnFaviconChangedAsync(tab, core);
+        core.ContextMenuRequested += (_, e) => OnContextMenuRequested(tab, core, e);
+        core.ContainsFullScreenElementChanged += (_, _) =>
+        {
+            if (tab == _activeTab)
+            {
+                FullScreenElementChanged?.Invoke(this, core.ContainsFullScreenElement);
+            }
+        };
+
+        if (tab.View is { } view)
+        {
+            view.ZoomFactorChanged += (_, _) =>
+            {
+                if (_suppressZoomPersist)
+                {
+                    return;
+                }
+
+                tab.Zoom = SiteZoomPolicy.Clamp(view.ZoomFactor);
+                OnPropertyChanged(nameof(ActiveZoomLabel));
+            };
+        }
     }
+
+    public event EventHandler<bool>? FullScreenElementChanged;
 
     private void ApplyPreferredColorScheme()
     {
@@ -721,8 +2953,30 @@ public sealed class BrowserShell : INotifyPropertyChanged
             ? CoreWebView2PreferredColorScheme.Dark
             : CoreWebView2PreferredColorScheme.Light;
 
-    private void OnWebResourceRequested(BrowserTab tab, CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs e)
+    private void OnWebResourceRequested(BrowserTab tab, CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs e) =>
+        ApplyRequestPolicy(core, e, tab);
+
+    /// <summary>DNT + the shared network rule table. A popup passes no tab, so its hits are not
+    /// attributed to a tab counter.</summary>
+    private void ApplyRequestPolicy(
+        CoreWebView2 core,
+        CoreWebView2WebResourceRequestedEventArgs e,
+        BrowserTab? tab)
     {
+        // Do-Not-Track is a request header, not a setting WebView2 exposes.
+        if (SecurityPolicy.ShouldSendDoNotTrack(Settings.SendDoNotTrack))
+        {
+            try
+            {
+                e.Request.Headers.SetHeader("DNT", "1");
+                e.Request.Headers.SetHeader("Sec-GPC", "1");
+            }
+            catch (Exception)
+            {
+                // Headers are immutable for some internal requests; sending DNT is best-effort.
+            }
+        }
+
         if (!Settings.AdsBlockEnabled || Rules.RuleCount == 0)
         {
             return;
@@ -749,11 +3003,14 @@ public sealed class BrowserShell : INotifyPropertyChanged
         e.Response = core.Environment.CreateWebResourceResponse(
             new MemoryStream(Array.Empty<byte>()), 200, "OK", "Content-Type: text/plain");
 
-        tab.BlockedCount++;
-        OnPropertyChanged(nameof(TotalBlocked));
+        if (tab is not null)
+        {
+            tab.BlockedCount++;
+            OnPropertyChanged(nameof(TotalBlocked));
+        }
     }
 
-    private void OnNavigationStarting(BrowserTab tab, CoreWebView2NavigationStartingEventArgs e)
+    private void OnNavigationStarting(BrowserTab tab, CoreWebView2 core, CoreWebView2NavigationStartingEventArgs e)
     {
         if (UrlPolicy.IsHomeUrl(e.Uri))
         {
@@ -761,8 +3018,23 @@ public sealed class BrowserShell : INotifyPropertyChanged
             return;
         }
 
+        // In-page clicks to http:// get the same HTTPS-first treatment as typed addresses. The
+        // retry guard prevents a loop when the secure attempt is the one that fails.
+        if (Settings.AlwaysUseSecureConnections &&
+            SecurityPolicy.UpgradeToHttps(e.Uri) is { } secure &&
+            !_httpsRetried.Contains(tab.Id))
+        {
+            e.Cancel = true;
+            _httpsFallbacks[tab.Id] = e.Uri;
+            _httpsRetried.Add(tab.Id);
+            core.Navigate(secure);
+            return;
+        }
+
         tab.IsLoading = true;
         tab.IsCrashed = false;
+        OnPropertyChanged(nameof(ActiveHost));
+        OnPropertyChanged(nameof(ActiveIsSecure));
     }
 
     private async void OnNavigationCompleted(
@@ -777,13 +3049,26 @@ public sealed class BrowserShell : INotifyPropertyChanged
                 return;
             }
 
+            // HTTPS-first fallback: the secure host refused, so retry the original HTTP address
+            // once. This is what makes the setting safe to leave on.
+            if (_httpsFallbacks.Remove(tab.Id, out var original))
+            {
+                _httpsRetried.Add(tab.Id);
+                Toast?.Invoke(this, "安全连接不可用，已改用 HTTP 打开");
+                core.Navigate(original);
+                return;
+            }
+
             tab.IsReader = false;
             return;
         }
 
+        _httpsFallbacks.Remove(tab.Id);
+        _httpsRetried.Remove(tab.Id);
         UpdateHistoryCapability(tab, core);
+        SyncZoomToHost(tab);
 
-        if (!UrlPolicy.IsHomeUrl(tab.Url) && !tab.IsPrivate)
+        if (!tab.IsPrivate && !tab.IsHome)
         {
             History.Record(tab.Url, tab.Title);
             History.Save();
@@ -791,7 +3076,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         try
         {
-            if (!string.IsNullOrEmpty(Scripts.ContentCleanupStandard))
+            if (Settings.CosmeticCleanupEnabled && !string.IsNullOrEmpty(Scripts.ContentCleanupStandard))
             {
                 var raw = await core.ExecuteScriptAsync(Scripts.ContentCleanupStandard);
                 tab.CleanupCount = ScriptBundle.ReadCount(UnwrapScriptString(raw), "cookieBanners");
@@ -800,6 +3085,12 @@ public sealed class BrowserShell : INotifyPropertyChanged
             if (tab.IsDesktop && !string.IsNullOrEmpty(Scripts.DesktopViewport))
             {
                 await core.ExecuteScriptAsync(Scripts.DesktopViewport);
+            }
+
+            if (_pendingScroll.Remove(tab.Id) && tab.ScrollY > 0)
+            {
+                var offset = tab.ScrollY.ToString("0", CultureInfo.InvariantCulture);
+                await core.ExecuteScriptAsync("window.scrollTo(0," + offset + ");");
             }
 
             if (tab.IsReader)
@@ -815,6 +3106,8 @@ public sealed class BrowserShell : INotifyPropertyChanged
         {
             // Injection is best-effort; a page can navigate away mid-script.
         }
+
+        SaveSessionSoon();
     }
 
     private void OnSourceChanged(BrowserTab tab, CoreWebView2 core)
@@ -829,7 +3122,10 @@ public sealed class BrowserShell : INotifyPropertyChanged
         {
             tab.Url = source;
             tab.IsBookmarked = Bookmarks.Contains(source);
+            tab.Favicon = FaviconCache.Load(source);
             OnPropertyChanged(nameof(IsSiteAllowed));
+            OnPropertyChanged(nameof(ActiveHost));
+            OnPropertyChanged(nameof(ActiveIsSecure));
         }
     }
 
@@ -848,16 +3144,219 @@ public sealed class BrowserShell : INotifyPropertyChanged
         }
     }
 
+    private async Task OnFaviconChangedAsync(BrowserTab tab, CoreWebView2 core)
+    {
+        try
+        {
+            var source = core.Source;
+            if (string.IsNullOrEmpty(source) || UrlPolicy.IsHomeUrl(source))
+            {
+                return;
+            }
+
+            var stream = await core.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
+            if (stream is null)
+            {
+                return;
+            }
+
+            await using (stream)
+            {
+                var image = await FaviconCache.SaveAsync(source, stream);
+                if (image is not null && tab.Url.Equals(source, StringComparison.Ordinal))
+                {
+                    tab.Favicon = image;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // A missing favicon is cosmetic; the monogram tile covers it.
+        }
+    }
+
+    private void OnContextMenuRequested(BrowserTab tab, CoreWebView2 core, CoreWebView2ContextMenuRequestedEventArgs e)
+    {
+        var environment = core.Environment;
+        var target = e.ContextMenuTarget;
+        var items = e.MenuItems;
+
+        CoreWebView2ContextMenuItem Item(string label, PageCommand command)
+        {
+            var item = environment.CreateContextMenuItem(
+                label, null, CoreWebView2ContextMenuItemKind.Command);
+            item.CustomItemSelected += (_, _) => RunPageCommand(tab, target, command);
+            return item;
+        }
+
+        items.Add(environment.CreateContextMenuItem(
+            string.Empty, null, CoreWebView2ContextMenuItemKind.Separator));
+
+        if (target.HasLinkUri)
+        {
+            items.Add(Item("在新标签页中打开链接", PageCommand.OpenInNewTab));
+            items.Add(Item("在隐私标签页中打开链接", PageCommand.OpenInPrivateTab));
+            items.Add(Item("复制链接地址", PageCommand.CopyLink));
+        }
+
+        if (target.HasSelection)
+        {
+            items.Add(Item("搜索所选内容", PageCommand.SearchSelection));
+            items.Add(Item("复制所选内容", PageCommand.CopySelection));
+        }
+
+        items.Add(Item(tab.IsBookmarked ? "编辑此页收藏…" : "收藏此页", PageCommand.AddToFavorites));
+        items.Add(Item("保存到稍后阅读", PageCommand.SaveToReading));
+        if (!tab.IsHome)
+        {
+            items.Add(Item(tab.IsReader ? "退出阅读模式" : "进入阅读模式", PageCommand.ReaderMode));
+            var allowed = Settings.IsHostAllowed(UrlPolicy.RawHost(tab.Url));
+            items.Add(Item(allowed ? "恢复此站的广告拦截" : "在此站点暂停拦截", PageCommand.ToggleSiteBlocking));
+        }
+    }
+
+    private void RunPageCommand(BrowserTab tab, CoreWebView2ContextMenuTarget target, PageCommand command)
+    {
+        switch (command)
+        {
+            case PageCommand.OpenInNewTab:
+                if (target.HasLinkUri)
+                {
+                    _ = NewTabAsync(target.LinkUri);
+                }
+
+                break;
+            case PageCommand.OpenInPrivateTab:
+                if (target.HasLinkUri)
+                {
+                    _ = NewTabAsync(target.LinkUri, isPrivate: true);
+                }
+
+                break;
+            case PageCommand.CopyLink:
+                if (target.HasLinkUri)
+                {
+                    SafeSetClipboard(target.LinkUri);
+                }
+
+                break;
+            case PageCommand.CopySelection:
+                if (target.HasSelection)
+                {
+                    SafeSetClipboard(target.SelectionText);
+                }
+
+                break;
+            case PageCommand.SearchSelection:
+                if (target.HasSelection)
+                {
+                    _ = NavigateAsync(tab, target.SelectionText);
+                }
+
+                break;
+            case PageCommand.AddToFavorites:
+                LibraryChanged?.Invoke(this, EventArgs.Empty);
+                break;
+            case PageCommand.SaveToReading:
+                _ = CaptureReadingAsync(tab);
+                break;
+            case PageCommand.ReaderMode:
+                _ = ToggleReaderAsync(tab);
+                break;
+            case PageCommand.ToggleSiteBlocking:
+                ToggleSiteAllow(tab);
+                break;
+        }
+    }
+
+    private static void SafeSetClipboard(string value)
+    {
+        try
+        {
+            Clipboard.SetText(value ?? string.Empty);
+        }
+        catch (Exception)
+        {
+            // The clipboard can be locked by another process; nothing useful to do.
+        }
+    }
+
     private void OnNewWindowRequested(BrowserTab tab, CoreWebView2NewWindowRequestedEventArgs e)
     {
         var uri = e.Uri;
-        e.Handled = true;
         if (string.IsNullOrWhiteSpace(uri))
         {
+            e.Handled = true;
             return;
         }
 
+        // A window.open with size/position features is a real popup (OAuth, share, payment).
+        // A plain target=_blank is a tab, which is what desktop browsers do.
+        if (e.WindowFeatures is { } features && (features.HasSize || features.HasPosition))
+        {
+            _ = OpenWebPopupAsync(tab, e, uri, features);
+            return;
+        }
+
+        e.Handled = true;
         _ = NewTabAsync(uri, isPrivate: tab.IsPrivate, activate: true);
+    }
+
+    private async Task OpenWebPopupAsync(
+        BrowserTab parent,
+        CoreWebView2NewWindowRequestedEventArgs e,
+        string uri,
+        CoreWebView2WindowFeatures features)
+    {
+        var deferral = e.GetDeferral();
+        try
+        {
+            var environment = await GetEnvironmentAsync().ConfigureAwait(true);
+            var popup = new WebPopupWindow(environment, parent.IsPrivate, features, parent.ProfileName)
+            {
+                Owner = Application.Current.MainWindow,
+            };
+            // Show before EnsureCoreWebView2Async: a WebView2 created for a never-shown HWND can
+            // stall while the parent is inside a script evaluation (the window.open caller).
+            popup.Show();
+            var core = await popup.InitializeAsync().ConfigureAwait(true);
+            ConfigurePopupCore(core);
+            e.NewWindow = core;
+            e.Handled = true;
+            popup.Activate();
+        }
+        catch (Exception)
+        {
+            // Falling back to a tab keeps the link usable when the popup cannot be hosted.
+            e.Handled = true;
+            _ = NewTabAsync(uri, isPrivate: parent.IsPrivate, activate: true);
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    /// <summary>Settings and request policy for a popup window, which has no tab counter.</summary>
+    public void ConfigurePopupCore(CoreWebView2 core)
+    {
+        core.Settings.AreDefaultContextMenusEnabled = true;
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreDevToolsEnabled = true;
+        core.Settings.IsSwipeNavigationEnabled = false;
+        core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        core.Profile.IsGeneralAutofillEnabled = Settings.AutofillEnabled;
+        core.Profile.IsPasswordAutosaveEnabled = Settings.AutofillEnabled;
+        core.Profile.PreferredTrackingPreventionLevel =
+            (CoreWebView2TrackingPreventionLevel)SecurityPolicy.WebViewTrackingLevel(Settings.TrackingPrevention);
+        _profile = core.Profile;
+        ApplyPreferredColorScheme(core);
+
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += (_, args) => ApplyRequestPolicy(core, args, null);
+        core.DownloadStarting += (_, args) => HandleDownloadStarting(args);
+        core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
     }
 
     private void OnProcessFailed(BrowserTab tab, CoreWebView2ProcessFailedEventArgs e)
@@ -874,40 +3373,77 @@ public sealed class BrowserShell : INotifyPropertyChanged
         _ = ActivateTabAsync(tab);
     }
 
-    private void OnDownloadStarting(BrowserTab tab, CoreWebView2DownloadStartingEventArgs e)
+    private void HandleDownloadStarting(CoreWebView2DownloadStartingEventArgs e)
     {
         var operation = e.DownloadOperation;
-        var name = Path.GetFileName(e.ResultFilePath);
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            name = GuessFileName(operation.Uri);
-        }
+        var name = DownloadPolicy.SanitizeFileName(
+            string.IsNullOrWhiteSpace(e.ResultFilePath) ? null : Path.GetFileName(e.ResultFilePath),
+            DownloadPolicy.GuessFileName(operation.Uri));
 
-        var target = UniquePath(AppPaths.DownloadsFolder, name);
+        var target = Path.Combine(AppPaths.DownloadsFolder, name);
+        target = Path.Combine(
+            AppPaths.DownloadsFolder,
+            DownloadPolicy.UniqueName(
+                name,
+                candidate => File.Exists(Path.Combine(AppPaths.DownloadsFolder, candidate)) ||
+                             Downloads.Any(row => row.Path.Equals(
+                                 Path.Combine(AppPaths.DownloadsFolder, candidate),
+                                 StringComparison.OrdinalIgnoreCase))));
+
         e.ResultFilePath = target;
         e.Handled = true;
 
-        var item = new DownloadItem(name, target);
-        Downloads.Insert(0, item);
+        var record = new DownloadRecord
+        {
+            SourceUrl = operation.Uri,
+            FileName = Path.GetFileName(target),
+            FilePath = target,
+            State = DownloadState.Downloading,
+            TotalBytes = (long)(operation.TotalBytesToReceive ?? 0),
+            ReceivedBytes = operation.BytesReceived,
+        };
+        DownloadsStore.Add(record);
+        DownloadsStore.Save();
+        var row = new DownloadRow(record) { Operation = operation };
+        Downloads.Insert(0, row);
+        OnPropertyChanged(nameof(DownloadCount));
+        OnPropertyChanged(nameof(ActiveDownloadCount));
 
-        operation.BytesReceivedChanged += (_, _) => UpdateDownloadProgress(item, operation);
+        operation.BytesReceivedChanged += (_, _) => UpdateDownloadProgress(row, operation);
         operation.StateChanged += (_, _) =>
         {
-            UpdateDownloadProgress(item, operation);
-            item.State = operation.State switch
+            var state = operation.State switch
             {
-                CoreWebView2DownloadState.Completed => "已完成",
-                CoreWebView2DownloadState.Interrupted => "已中断",
-                _ => "正在下载",
+                CoreWebView2DownloadState.Completed => DownloadState.Completed,
+                CoreWebView2DownloadState.Interrupted => DownloadState.Failed,
+                _ => DownloadState.Downloading,
             };
+            if (record.IsUserPaused && state == DownloadState.Downloading)
+            {
+                state = DownloadState.Paused;
+            }
+
+            record.State = DownloadPolicy.Apply(record.State, state);
+            if (state == DownloadState.Completed)
+            {
+                record.CompletedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            }
+
+            UpdateDownloadProgress(row, operation);
+            row.Refresh();
+            OnPropertyChanged(nameof(ActiveDownloadCount));
+            DownloadsStore.Save();
+            SaveDownloadsSoon();
         };
-        Toast?.Invoke(this, "开始下载：" + name);
+
+        Toast?.Invoke(this, "开始下载：" + record.FileName);
     }
 
-    private static void UpdateDownloadProgress(DownloadItem item, CoreWebView2DownloadOperation operation)
+    private static void UpdateDownloadProgress(DownloadRow row, CoreWebView2DownloadOperation operation)
     {
-        var total = operation.TotalBytesToReceive;
-        item.Progress = total > 0 ? Math.Clamp(operation.BytesReceived / (double)total, 0, 1) : 0;
+        row.Record.TotalBytes = Math.Max(row.Record.TotalBytes, (long)(operation.TotalBytesToReceive ?? 0));
+        row.Record.ReceivedBytes = Math.Max(0, operation.BytesReceived);
+        row.Refresh();
     }
 
     private void OnPermissionRequested(BrowserTab tab, CoreWebView2PermissionRequestedEventArgs e)
@@ -918,16 +3454,16 @@ public sealed class BrowserShell : INotifyPropertyChanged
             CoreWebView2PermissionKind.Camera => SitePermissionKind.Camera,
             CoreWebView2PermissionKind.Microphone => SitePermissionKind.Microphone,
             CoreWebView2PermissionKind.Geolocation => SitePermissionKind.Location,
+            CoreWebView2PermissionKind.Notifications => SitePermissionKind.Notifications,
+            CoreWebView2PermissionKind.ClipboardRead => SitePermissionKind.Clipboard,
             _ => (SitePermissionKind?)null,
         };
 
         if (kind is null)
         {
-            // Non-media permissions (notifications, clipboard) are not user-visible decisions in
-            // this shell yet; allow notifications and deny the rest rather than stalling the page.
-            e.State = e.PermissionKind == CoreWebView2PermissionKind.Notifications
-                ? CoreWebView2PermissionState.Allow
-                : CoreWebView2PermissionState.Deny;
+            // Sensors and automatic multi-downloads are not user-visible decisions in this shell;
+            // deny them rather than stalling the page on an invisible prompt.
+            e.State = CoreWebView2PermissionState.Deny;
             return;
         }
 
@@ -997,9 +3533,19 @@ public sealed class BrowserShell : INotifyPropertyChanged
                 Url = tab.Url,
                 Title = tab.Title,
                 IsDesktop = tab.IsDesktop,
+                IsPinned = tab.IsPinned,
+                IsMuted = tab.IsMuted,
+                IsReader = tab.IsReader,
+                Zoom = tab.Zoom,
+                ScrollY = tab.ScrollY,
+                ProfileName = tab.ProfileName,
+                Pane = tab.PaneIndex,
             }).ToList(),
             ActiveIndex = _activeTab is null ? 0 : Tabs.IndexOf(_activeTab),
+            SplitEnabled = SplitEnabled,
+            ActivePane = _activePane,
             Window = WindowBounds,
+            ClosedTabs = _closedTabs.ToList(),
         }.Sanitized();
 
         JsonStore.Save(AppPaths.SessionPath, snapshot);
@@ -1062,26 +3608,87 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
             // A home tab renders the native start page. The WebView2 is an HwndHost and would
             // always paint above WPF content, so it must be hidden rather than merely covered.
-            tab.View.Visibility = tab == _activeTab && !tab.IsHome ? Visibility.Visible : Visibility.Hidden;
+            var visible = !tab.IsHome &&
+                          (tab == _paneTabs[0] || (SplitEnabled && tab == _paneTabs[1]));
+            tab.View.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
         }
     }
 
-    private void EnforceLiveBudget()
-    {
-        var budget = Math.Max(BrowserSettings.MinLiveTabBudget, Settings.LiveTabBudget);
-        while (Tabs.Count(tab => tab.View is not null) > budget)
-        {
-            var victim = Tabs
-                .Where(tab => tab.View is not null && tab != _activeTab)
-                .OrderBy(tab => tab.LastActiveTicks)
-                .FirstOrDefault();
-            if (victim is null)
-            {
-                break;
-            }
+    /// <summary>
+    /// Applies the residency plan. In the default (resident) mode nothing is frozen; the opt-in
+    /// memory saver freezes the least-recently-used background tabs, and critical system pressure
+    /// is the only automatic exception.
+    /// </summary>
+    public Task RefreshResidencyAsync() => EnforceResidencyAsync();
 
-            DisposeView(victim);
-            victim.IsHibernated = true;
+    private async Task EnforceResidencyAsync()
+    {
+        if (_enforcingResidency)
+        {
+            return;
+        }
+
+        _enforcingResidency = true;
+        try
+        {
+            var pressure = MemoryPressureMonitor.Sample();
+            var candidates = Tabs
+                .Select(tab => new TabResidencyCandidate(tab.Id.ToString(), tab.IsHome, tab.LastActiveTicks))
+                .ToList();
+            var plan = TabResidencyPolicy.Evaluate(
+                candidates,
+                _activeTab?.Id.ToString(),
+                Settings.LiveTabBudget,
+                pressure,
+                Settings.TabHibernationEnabled);
+
+            var protectedIds = _paneTabs
+                .Where(tab => tab is not null)
+                .Select(tab => tab!.Id.ToString())
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var id in plan.Hibernate)
+            {
+                var victim = Tabs.FirstOrDefault(tab => tab.Id.ToString() == id);
+                if (victim is null || victim.View is null || protectedIds.Contains(id))
+                {
+                    continue;
+                }
+
+                await CaptureScrollAsync(victim).ConfigureAwait(true);
+                DisposeView(victim);
+                victim.IsHibernated = true;
+                victim.HibernatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            }
+        }
+        finally
+        {
+            _enforcingResidency = false;
+        }
+
+        OnPropertyChanged(nameof(LiveTabCount));
+        OnPropertyChanged(nameof(MemoryStateLabel));
+    }
+
+    private async Task CaptureScrollAsync(BrowserTab tab)
+    {
+        if (tab.Core is not { } core)
+        {
+            return;
+        }
+
+        try
+        {
+            var raw = await core.ExecuteScriptAsync("String(Math.max(0, Math.round(window.scrollY || 0)))")
+                .ConfigureAwait(true);
+            var text = UnwrapScriptString(raw);
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var offset))
+            {
+                tab.ScrollY = offset;
+            }
+        }
+        catch (Exception)
+        {
+            // A crashed renderer cannot report its offset; keep the previous value.
         }
     }
 
@@ -1105,6 +3712,110 @@ public sealed class BrowserShell : INotifyPropertyChanged
         }
     }
 
+    // ------------------------------------------------------------- data wiping
+
+    public async Task ClearBrowsingDataAsync(BrowsingDataKinds kinds)
+    {
+        if (kinds == BrowsingDataKinds.None)
+        {
+            return;
+        }
+
+        var profile = _activeTab?.Core?.Profile ?? _profile;
+        if (profile is null)
+        {
+            Toast?.Invoke(this, "请先打开一个页面");
+            return;
+        }
+
+        try
+        {
+            await profile.ClearBrowsingDataAsync(ToWebKinds(kinds)).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Toast?.Invoke(this, "清除浏览数据失败：" + ex.Message);
+            return;
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.History))
+        {
+            History.Clear();
+            History.Save();
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.Downloads))
+        {
+            DownloadsStore.ClearAll();
+            Downloads.Clear();
+            DownloadsStore.Save();
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.SiteSettings))
+        {
+            Settings.PermissionGrants.Clear();
+            Settings.SiteZoomLevels.Clear();
+            SaveSettings();
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.Cookies))
+        {
+            FaviconCache.Clear();
+        }
+
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        OnPropertyChanged(nameof(DownloadCount));
+        OnPropertyChanged(nameof(ActiveDownloadCount));
+        Toast?.Invoke(this, "已清除所选浏览数据");
+    }
+
+    private static CoreWebView2BrowsingDataKinds ToWebKinds(BrowsingDataKinds kinds)
+    {
+        var result = (CoreWebView2BrowsingDataKinds)0;
+        if (kinds.HasFlag(BrowsingDataKinds.Cookies))
+        {
+            result |= CoreWebView2BrowsingDataKinds.Cookies;
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.Cache))
+        {
+            result |= CoreWebView2BrowsingDataKinds.DiskCache;
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.History))
+        {
+            result |= CoreWebView2BrowsingDataKinds.BrowsingHistory;
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.Downloads))
+        {
+            result |= CoreWebView2BrowsingDataKinds.DownloadHistory;
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.FormData))
+        {
+            result |= CoreWebView2BrowsingDataKinds.GeneralAutofill | CoreWebView2BrowsingDataKinds.PasswordAutosave;
+        }
+
+        if (kinds.HasFlag(BrowsingDataKinds.SiteSettings))
+        {
+            result |= CoreWebView2BrowsingDataKinds.Settings;
+        }
+
+        return result;
+    }
+
+    /// <summary>Runs when the last window closes and clear-on-exit is enabled.</summary>
+    public async Task ApplyClearOnExitAsync()
+    {
+        if (!Settings.ClearOnExit)
+        {
+            return;
+        }
+
+        await ClearBrowsingDataAsync(SecurityPolicy.ClearOnExitKinds(true)).ConfigureAwait(true);
+    }
+
     private static string UnwrapScriptString(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw) || raw == "null")
@@ -1120,42 +3831,6 @@ public sealed class BrowserShell : INotifyPropertyChanged
         {
             return raw;
         }
-    }
-
-    private static string GuessFileName(string uri)
-    {
-        if (Uri.TryCreate(uri, UriKind.Absolute, out var parsed))
-        {
-            var name = Path.GetFileName(parsed.LocalPath);
-            if (!string.IsNullOrWhiteSpace(name))
-            {
-                return name;
-            }
-        }
-
-        return "download-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-    }
-
-    private static string UniquePath(string folder, string name)
-    {
-        var candidate = Path.Combine(folder, name);
-        if (!File.Exists(candidate))
-        {
-            return candidate;
-        }
-
-        var stem = Path.GetFileNameWithoutExtension(name);
-        var extension = Path.GetExtension(name);
-        for (var index = 1; index < 1000; index++)
-        {
-            candidate = Path.Combine(folder, $"{stem} ({index}){extension}");
-            if (!File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return Path.Combine(folder, $"{stem}-{Guid.NewGuid():N}{extension}");
     }
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>

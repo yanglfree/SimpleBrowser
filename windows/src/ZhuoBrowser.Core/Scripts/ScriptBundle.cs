@@ -43,6 +43,9 @@ public sealed class ScriptBundle
 
     public string DesktopViewport => Get("desktop-viewport.js") ?? string.Empty;
 
+    /// <summary>Article capture: returns title/author/html/text/markdown/images as JSON.</summary>
+    public string ArticleCapture => Get("article-capture.js") ?? string.Empty;
+
     public string ReaderExit => Get("reader-exit.js") ?? "(function(){return 'not-reader'})();";
 
     public string ReaderApply(ReaderSettings settings)
