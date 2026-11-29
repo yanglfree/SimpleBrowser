@@ -1163,7 +1163,8 @@
 
         <Popup x:Name="SuggestionPopup" AllowsTransparency="True" StaysOpen="True" Placement="Bottom"
                PlacementTarget="{Binding ElementName=AddressCapsule}" VerticalOffset="4">
-            <Border Width="560" CornerRadius="10" Background="{DynamicResource Brush_surface_panel}"
+            <Border x:Name="SuggestionSurface" MinWidth="360" CornerRadius="10"
+                    Background="{DynamicResource Brush_surface_panel}"
                     BorderBrush="{DynamicResource Brush_border}" BorderThickness="1" Padding="4">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.2" Direction="270" />

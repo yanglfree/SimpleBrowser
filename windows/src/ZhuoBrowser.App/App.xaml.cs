@@ -59,36 +59,24 @@ public partial class App : Application
         Microsoft.Win32.SystemEvents.UserPreferenceChanged +=
             (_, _) => ThemeService.OnSystemPreferenceChanged(Current);
 
-        var initialUrl = arguments
+        // Every non-switch argument is a target: a shell hand-off can pass two links, and a
+        // `zhuo://` deep link is a destination the window owns rather than a network URL.
+        var targets = arguments
             .Where(argument => !argument.StartsWith("--", StringComparison.Ordinal))
-            .Select(argument =>
-            {
-                if (argument.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                    argument.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-                    argument.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
-                {
-                    return argument;
-                }
-
-                try
-                {
-                    return File.Exists(argument)
-                        ? new Uri(Path.GetFullPath(argument)).AbsoluteUri
-                        : null;
-                }
-                catch (Exception)
-                {
-                    return null;
-                }
-            })
-            .FirstOrDefault(value => value is not null);
+            .Select(Core.Policy.InternalRoutePolicy.FromArgument)
+            .Where(value => value is not null)
+            .Select(value => value!)
+            .ToList();
+        var startPrivate = arguments.Any(argument =>
+            argument.Equals("--private", StringComparison.OrdinalIgnoreCase) ||
+            argument.Equals("-p", StringComparison.OrdinalIgnoreCase));
 
         // One browser per desktop session: a second launch hands its URL to the running window.
         // A smoke run is deliberately independent so a build can verify the binary even when the
         // developer already has the browser open.
         if (smoke)
         {
-            var smokeWindow = new MainWindow(smoke: true, initialUrl);
+            var smokeWindow = new MainWindow(smoke: true, targets);
             MainWindow = smokeWindow;
             smokeWindow.Show();
             return;
@@ -97,12 +85,12 @@ public partial class App : Application
         _guard = new SingleInstanceGuard();
         if (!_guard.TryAcquire())
         {
-            SingleInstanceGuard.Forward(initialUrl ?? string.Empty);
+            SingleInstanceGuard.Forward(string.Join('\n', targets));
             Shutdown();
             return;
         }
 
-        var window = new MainWindow(smoke, initialUrl);
+        var window = new MainWindow(smoke, targets, startPrivate);
         MainWindow = window;
         _guard.ActivationRequested += payload =>
             Dispatcher.Invoke(() => window.ActivateFromSecondInstance(payload));

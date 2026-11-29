@@ -72,3 +72,44 @@ public class UrlPolicyTests
     public void Desktop_url_leaves_other_sites_alone() =>
         Assert.Equal("https://example.com/x", UrlPolicy.DesktopUrl("https://example.com/x"));
 }
+
+public class InternalRouteTests
+{
+    [Theory]
+    [InlineData("zhuo://", InternalRoute.Home)]
+    [InlineData("zhuo://home", InternalRoute.Home)]
+    [InlineData("zhuo://newtab", InternalRoute.Home)]
+    [InlineData("zhuo://settings", InternalRoute.Settings)]
+    [InlineData("zhuo://settings?tab=reader", InternalRoute.Settings)]
+    [InlineData("chrome://extensions", InternalRoute.Extensions)]
+    [InlineData("zhuo://extensions/", InternalRoute.Extensions)]
+    [InlineData("zhuo://downloads", InternalRoute.Downloads)]
+    [InlineData("zhuo://history", InternalRoute.Library)]
+    [InlineData("zhuo://unknown", InternalRoute.None)]
+    [InlineData("https://example.com", InternalRoute.None)]
+    [InlineData("", InternalRoute.None)]
+    public void Pseudo_urls_resolve_to_a_route(string input, InternalRoute expected) =>
+        Assert.Equal(expected, InternalRoutePolicy.Parse(input));
+
+    [Fact]
+    public void Only_pseudo_urls_look_internal()
+    {
+        Assert.True(InternalRoutePolicy.LooksInternal("zhuo://extensions"));
+        Assert.True(InternalRoutePolicy.LooksInternal("chrome://settings"));
+        Assert.False(InternalRoutePolicy.LooksInternal("https://example.com/zhuo://x"));
+        Assert.False(InternalRoutePolicy.LooksInternal(null));
+    }
+
+    [Fact]
+    public void Command_line_arguments_become_navigable_targets()
+    {
+        Assert.Equal("https://example.com", InternalRoutePolicy.FromArgument("https://example.com"));
+        Assert.Equal("zhuo://settings", InternalRoutePolicy.FromArgument(" zhuo://settings "));
+        Assert.Null(InternalRoutePolicy.FromArgument("--private"));
+        Assert.Null(InternalRoutePolicy.FromArgument("not-a-url"));
+
+        var file = Path.Combine(Path.GetTempPath(), "zhuo-route-" + Guid.NewGuid().ToString("N") + ".html");
+        File.WriteAllText(file, "<html></html>");
+        Assert.StartsWith("file://", InternalRoutePolicy.FromArgument(file)!);
+    }
+}

@@ -34,7 +34,8 @@ public partial class MainWindow : Window
     private readonly UpdateService _updates = new();
     private readonly AccountService _account = new();
     private readonly bool _smoke;
-    private readonly string? _initialUrl;
+    private readonly IReadOnlyList<string> _initialTargets;
+    private readonly bool _initialPrivate;
     private readonly DispatcherTimer _toastTimer;
     private readonly DispatcherTimer _findTimer;
     private readonly DispatcherTimer _suggestionCloseTimer;
@@ -64,6 +65,9 @@ public partial class MainWindow : Window
     private bool _closingFinal;
     private bool _closingBusy;
     private bool _suppressWallpaperPrompt;
+    private bool _overlaySuspended;
+    private bool _findSuspended;
+    private bool _runtimeFailureShown;
     private ExtensionRow? _selectedExtension;
     private int _updateCheckRunning;
     private int _accountBusy;
@@ -71,10 +75,14 @@ public partial class MainWindow : Window
     private int _extensionSyncRunning;
     private DateTime _lastExtensionSyncAttemptUtc = DateTime.MinValue;
 
-    public MainWindow(bool smoke = false, string? initialUrl = null)
+    public MainWindow(
+        bool smoke = false,
+        IReadOnlyList<string>? initialTargets = null,
+        bool initialPrivate = false)
     {
         _smoke = smoke;
-        _initialUrl = initialUrl;
+        _initialTargets = initialTargets ?? Array.Empty<string>();
+        _initialPrivate = initialPrivate;
         InitializeComponent();
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };
@@ -133,6 +141,16 @@ public partial class MainWindow : Window
         Activated += async (_, _) => await PullExtensionsIfDueAsync();
         Closing += OnClosing;
 
+        // A WPF Popup with StaysOpen=true is its own HWND: it does not follow the window by itself,
+        // and it keeps floating above other apps after Alt+Tab. Reposition on every move/resize/DPI
+        // change and suspend the floating surfaces while the window is inactive.
+        LocationChanged += (_, _) => RefreshPopupPositions();
+        SizeChanged += (_, _) => RefreshPopupPositions();
+        StateChanged += (_, _) => OnWindowStateChanged();
+        DpiChanged += (_, _) => RefreshPopupPositions();
+        Deactivated += (_, _) => SuspendFloatingSurfaces();
+        Activated += (_, _) => ResumeFloatingSurfaces();
+
         WireHomePage(HomePage);
         WireHomePage(HomePage2);
 
@@ -144,6 +162,64 @@ public partial class MainWindow : Window
         {
             _suppressWallpaperPrompt = true;
         }
+    }
+
+    /// <summary>
+    /// Opens whatever the shell handed us. A cold start used to overwrite the restored active tab,
+    /// which destroyed the session the user expected back; only an untouched start page is reused.
+    /// </summary>
+    private async Task OpenStartupTargetsAsync(IReadOnlyList<string> targets)
+    {
+        var reuseHomeTab = _shell.ActiveTab is { IsHome: true } && !_initialPrivate;
+        for (var index = 0; index < targets.Count; index++)
+        {
+            var target = targets[index];
+            if (InternalRoutePolicy.LooksInternal(target))
+            {
+                _shell.TryHandleInternalRoute(target);
+                continue;
+            }
+
+            if (index == 0 && reuseHomeTab && _shell.ActiveTab is { } home)
+            {
+                await _shell.LoadUrlAsync(home, target);
+                continue;
+            }
+
+            await _shell.NewTabAsync(target, isPrivate: _initialPrivate);
+        }
+    }
+
+    /// <summary>Opens the Chrome surface a `zhuo://` destination names.</summary>
+    private void OnInternalRouteRequested(object? sender, InternalRoute route)
+    {
+        switch (route)
+        {
+            case InternalRoute.Settings:
+                ShowOverlay(Overlay.Settings);
+                break;
+            case InternalRoute.Extensions:
+                _ = OpenExtensionManagerAsync();
+                break;
+            case InternalRoute.Downloads:
+                ShowOverlay(Overlay.Downloads);
+                break;
+            case InternalRoute.Library:
+                ShowOverlay(Overlay.Library);
+                break;
+        }
+    }
+
+    /// <summary>Surfaces a WebView2 runtime failure once instead of letting it crash the window.</summary>
+    private void OnRuntimeFailure(object? sender, Exception exception)
+    {
+        if (_runtimeFailureShown)
+        {
+            return;
+        }
+
+        _runtimeFailureShown = true;
+        ShowToast("页面视图不可用：" + exception.Message);
     }
 
     private void OnThemeChromeChanged(object? sender, EventArgs e) => ThemeService.ApplyTitleBar(this);
@@ -189,6 +265,40 @@ public partial class MainWindow : Window
         _shell.EditBookmarkRequested += OnEditBookmarkRequested;
         _shell.ExtensionStateChanged += OnExtensionStateChanged;
         _shell.FullScreenElementChanged += OnFullScreenElementChanged;
+        _shell.ShortcutRequested += OnWebViewShortcut;
+        _shell.InternalRouteRequested += OnInternalRouteRequested;
+        _shell.RuntimeFailure += OnRuntimeFailure;
+
+        if (!_smoke && BrowserShell.RuntimeVersion is null)
+        {
+            // Windows 10 does not ship the WebView2 runtime with the OS; without this check the
+            // first navigation threw out of the async void handler and closed the window.
+            var answer = MessageBox.Show(
+                this,
+                "未检测到 Microsoft Edge WebView2 运行时，浏览器无法显示网页。\n\n" +
+                "是否打开微软官方下载页面安装 Evergreen 运行时？",
+                "缺少 WebView2 运行时",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (answer == MessageBoxResult.Yes)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+                        UseShellExecute = true,
+                    });
+                }
+                catch (Exception)
+                {
+                    // No default browser to open the page with; the message is all we can do.
+                }
+            }
+
+            Application.Current.Shutdown();
+            return;
+        }
 
         try
         {
@@ -252,9 +362,9 @@ public partial class MainWindow : Window
             _ = DelayedAccountSyncAsync();
         }
 
-        if (!string.IsNullOrWhiteSpace(_initialUrl))
+        if (_initialTargets.Count > 0)
         {
-            await _shell.LoadUrlAsync(_shell.ActiveTab!, _initialUrl);
+            await OpenStartupTargetsAsync(_initialTargets);
         }
 
         if (_smoke)
@@ -369,17 +479,21 @@ public partial class MainWindow : Window
         Topmost = true;
         Topmost = false;
 
-        var target = (payload ?? string.Empty).Trim();
-        if (target.Length == 0)
+        // The forwarding instance joins every target with a newline; each one becomes a tab (or an
+        // in-app destination), so a shell that hands over two links does not lose the second.
+        foreach (var line in (payload ?? string.Empty)
+                     .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            return;
-        }
+            if (InternalRoutePolicy.LooksInternal(line))
+            {
+                _shell.TryHandleInternalRoute(line);
+                continue;
+            }
 
-        if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            target.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-            target.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
-        {
-            _ = _shell.NewTabAsync(target);
+            if (InternalRoutePolicy.FromArgument(line) is { } target)
+            {
+                _ = _shell.NewTabAsync(target);
+            }
         }
     }
 
@@ -1319,7 +1433,8 @@ public partial class MainWindow : Window
         var suggestions = _shell.Suggest(text);
         SuggestionList.ItemsSource = suggestions;
         SuggestionList.SelectedIndex = -1;
-        SuggestionPopup.Width = Math.Max(460, AddressCapsule.ActualWidth);
+        // The surface follows the address capsule instead of the fixed 560 px it used to have.
+        SuggestionSurface.Width = Math.Max(460, AddressCapsule.ActualWidth);
         SuggestionPopup.HorizontalOffset = 0;
         SuggestionPopup.IsOpen = suggestions.Count > 0;
     }
@@ -1800,6 +1915,72 @@ public partial class MainWindow : Window
     }
 
     private void OnSheetClose(object sender, RoutedEventArgs e) => CloseOverlay();
+
+    /// <summary>Forces open popups to re-evaluate against the moved/rescaled placement target.</summary>
+    private void RefreshPopupPositions()
+    {
+        PositionOverlays();
+        foreach (var popup in new[] { OverlayPopup, SuggestionPopup, FindPopup, ToastPopup, MenuPopup, StarPopup })
+        {
+            if (!popup.IsOpen)
+            {
+                continue;
+            }
+
+            var offset = popup.HorizontalOffset;
+            popup.HorizontalOffset = offset + 0.1;
+            popup.HorizontalOffset = offset;
+        }
+    }
+
+    private void OnWindowStateChanged()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            SuspendFloatingSurfaces();
+        }
+        else
+        {
+            RefreshPopupPositions();
+        }
+    }
+
+    /// <summary>
+    /// Closes the popups that would otherwise float over whatever app the user switched to. The
+    /// overlay/find state is remembered so returning to the window restores the same sheet.
+    /// </summary>
+    private void SuspendFloatingSurfaces()
+    {
+        _findSuspended = FindPopup.IsOpen;
+        _overlaySuspended = OverlayPopup.IsOpen;
+        SuggestionPopup.IsOpen = false;
+        MenuPopup.IsOpen = false;
+        StarPopup.IsOpen = false;
+        SitePopup.IsOpen = false;
+        ProfilePopup.IsOpen = false;
+        FindPopup.IsOpen = false;
+        OverlayPopup.IsOpen = false;
+        ToastPopup.IsOpen = false;
+        UpdateAddressGhost();
+    }
+
+    private void ResumeFloatingSurfaces()
+    {
+        if (_overlaySuspended && _overlay != Overlay.None)
+        {
+            OverlayPopup.IsOpen = true;
+            PositionOverlays();
+        }
+
+        if (_findSuspended)
+        {
+            FindPopup.IsOpen = true;
+            PositionOverlays();
+        }
+
+        _overlaySuspended = false;
+        _findSuspended = false;
+    }
 
     private void PositionOverlays()
     {
@@ -3796,82 +3977,99 @@ public partial class MainWindow : Window
         var ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         var alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+        if (HandleBrowserShortcut(e.Key, ctrl, shift, alt))
+        {
+            e.Handled = true;
+            return;
+        }
 
-        if (e.Key == Key.Escape)
+        base.OnPreviewKeyDown(e);
+    }
+
+    /// <summary>
+    /// The single shortcut table. It is shared with the WebView2 accelerator path below, because
+    /// keys typed while a page has focus never reach <see cref="OnPreviewKeyDown"/> on their own.
+    /// </summary>
+    private bool HandleBrowserShortcut(Key key, bool ctrl, bool shift, bool alt)
+    {
+        if (key == Key.Escape)
         {
             if (OverlayPopup.IsOpen)
             {
                 CloseOverlay();
-                e.Handled = true;
-                return;
+                return true;
             }
 
             if (FindPopup.IsOpen)
             {
                 CloseFind();
-                e.Handled = true;
-                return;
+                return true;
             }
 
             if (SuggestionPopup.IsOpen)
             {
                 SuggestionPopup.IsOpen = false;
                 UpdateAddressGhost();
-                e.Handled = true;
-                return;
+                return true;
+            }
+
+            // Esc inside an HTML5 fullscreen player must leave the page's fullscreen first; only a
+            // second Esc is about the window chrome.
+            if (_shell.ExitHtmlFullScreen())
+            {
+                return true;
             }
 
             if (_isFullScreen)
             {
                 ToggleFullScreen();
-                e.Handled = true;
-                return;
+                return true;
             }
         }
 
-        if (ctrl && shift && e.Key == Key.B)
+        if (ctrl && shift && key == Key.B)
         {
             ToggleSidebar();
             e.Handled = true;
             return;
         }
 
-        if (ctrl && shift && e.Key == Key.E)
+        if (ctrl && shift && key == Key.E)
         {
             _ = OpenExtensionManagerAsync();
             e.Handled = true;
             return;
         }
 
-        if (ctrl && shift && e.Key == Key.D)
+        if (ctrl && shift && key == Key.D)
         {
             _ = ToggleSplitFromMenuAsync();
             e.Handled = true;
             return;
         }
 
-        if (ctrl && shift && e.Key == Key.T)
+        if (ctrl && shift && key == Key.T)
         {
             _ = _shell.ReopenClosedTabAsync();
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.T)
+        if (ctrl && key == Key.T)
         {
             _ = OpenNewTabAsync(isPrivate: false);
             e.Handled = true;
             return;
         }
 
-        if (ctrl && shift && e.Key == Key.N)
+        if (ctrl && shift && key == Key.N)
         {
             _ = OpenNewTabAsync(isPrivate: true);
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.W)
+        if (ctrl && key == Key.W)
         {
             if (_shell.ActiveTab is { } closing)
             {
@@ -3882,7 +4080,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ctrl && e.Key == Key.L)
+        if (ctrl && key == Key.L)
         {
             AddressBox.Focus();
             AddressBox.SelectAll();
@@ -3890,7 +4088,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if ((ctrl && e.Key == Key.R) || e.Key == Key.F5)
+        if ((ctrl && key == Key.R) || key == Key.F5)
         {
             if (_shell.ActiveTab is { } reloading)
             {
@@ -3901,49 +4099,49 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ctrl && e.Key == Key.F)
+        if (ctrl && key == Key.F)
         {
             OpenFind();
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.D)
+        if (ctrl && key == Key.D)
         {
             OnStarClick(this, new RoutedEventArgs());
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.H)
+        if (ctrl && key == Key.H)
         {
             ShowOverlay(Overlay.Library);
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.J)
+        if (ctrl && key == Key.J)
         {
             ShowOverlay(Overlay.Downloads);
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.OemComma)
+        if (ctrl && key == Key.OemComma)
         {
             ShowOverlay(Overlay.Settings);
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.P)
+        if (ctrl && key == Key.P)
         {
             _shell.PrintActive();
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.S)
+        if (ctrl && key == Key.S)
         {
             if (shift)
             {
@@ -3961,7 +4159,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ctrl && (e.Key == Key.OemPlus || e.Key == Key.Add))
+        if (ctrl && (key == Key.OemPlus || key == Key.Add))
         {
             _shell.ZoomIn();
             SyncChrome(forceHomeBind: false);
@@ -3969,7 +4167,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ctrl && (e.Key == Key.OemMinus || e.Key == Key.Subtract))
+        if (ctrl && (key == Key.OemMinus || key == Key.Subtract))
         {
             _shell.ZoomOut();
             SyncChrome(forceHomeBind: false);
@@ -3977,7 +4175,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ctrl && (e.Key == Key.D0 || e.Key == Key.NumPad0))
+        if (ctrl && (key == Key.D0 || key == Key.NumPad0))
         {
             _shell.ResetZoom();
             SyncChrome(forceHomeBind: false);
@@ -3985,57 +4183,75 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (e.Key == Key.F11)
+        if (key == Key.F11)
         {
             ToggleFullScreen();
             e.Handled = true;
             return;
         }
 
-        if (e.Key == Key.F9)
+        if (key == Key.F9)
         {
             _ = ToggleReaderAsync();
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.Tab)
+        if (ctrl && key == Key.Tab)
         {
             _ = _shell.SelectRelativeTabAsync(shift ? -1 : 1);
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key >= Key.D1 && e.Key <= Key.D8)
+        if (ctrl && key >= Key.D1 && key <= Key.D8)
         {
-            _ = _shell.SelectTabAtAsync(e.Key - Key.D0);
+            _ = _shell.SelectTabAtAsync(key - Key.D0);
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.D9)
+        if (ctrl && key == Key.D9)
         {
             _ = _shell.SelectTabAtAsync(_shell.Tabs.Count);
             e.Handled = true;
             return;
         }
 
-        if (alt && e.Key == Key.Left)
+        if (alt && key == Key.Left)
         {
             OnBackClick(this, new RoutedEventArgs());
             e.Handled = true;
             return;
         }
 
-        if (alt && e.Key == Key.Right)
+        if (alt && key == Key.Right)
         {
             OnForwardClick(this, new RoutedEventArgs());
             e.Handled = true;
             return;
         }
 
-        base.OnPreviewKeyDown(e);
+        return false;
     }
+
+    /// <summary>Accelerator keys the WebView2 wrapper forwards from the focused page.</summary>
+    private void OnWebViewShortcut(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled)
+        {
+            return;
+        }
+
+        var ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+        if (HandleBrowserShortcut(e.Key, ctrl, shift, alt))
+        {
+            e.Handled = true;
+        }
+    }
+
 
     // ------------------------------------------------------------------ smoke
 

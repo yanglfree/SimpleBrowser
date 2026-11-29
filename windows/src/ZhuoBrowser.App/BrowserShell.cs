@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -420,7 +421,19 @@ public sealed class BrowserShell : INotifyPropertyChanged
             var ageSeconds = HibernatedAgeSeconds(tab);
             var decision = TabRestorePolicy.Evaluate(hasLiveView, hasSnapshot: wasHibernated || tab.ScrollY > 0, ageSeconds);
 
-            await EnsureViewAsync(tab).ConfigureAwait(true);
+            try
+            {
+                await EnsureViewAsync(tab).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                // Activating a tab is reachable from many async void handlers; a runtime failure
+                // has to stay inside the shell.
+                Toast?.Invoke(this, "无法创建页面视图：" + ex.Message);
+                RuntimeFailure?.Invoke(this, ex);
+                return;
+            }
+
             NavigateCoreIfNeeded(tab);
 
             // The restore contract: a recent snapshot is trusted, an older one keeps its scroll but
@@ -905,7 +918,18 @@ public sealed class BrowserShell : INotifyPropertyChanged
         }
 
         tab.Url = target;
-        await EnsureViewAsync(tab).ConfigureAwait(true);
+        try
+        {
+            await EnsureViewAsync(tab).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            // A missing/blocked WebView2 runtime throws here; crashing the window is not an option.
+            tab.IsLoading = false;
+            Toast?.Invoke(this, "无法创建页面视图：" + ex.Message);
+            RuntimeFailure?.Invoke(this, ex);
+            return;
+        }
 
         try
         {
@@ -3082,6 +3106,11 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         if (tab.View is { } view)
         {
+            // The WPF WebView2 wrapper forwards Ctrl/Alt/F-key accelerators it catches from the
+            // focused page as a routed PreviewKeyDown raised on the element itself. Keys typed
+            // while a page has focus never reach the window's OnPreviewKeyDown, so this is the
+            // only place the shell can hand them back to the shortcut table.
+            view.PreviewKeyDown += OnViewPreviewKeyDown;
             view.ZoomFactorChanged += (_, _) =>
             {
                 if (_suppressZoomPersist)
@@ -3093,6 +3122,39 @@ public sealed class BrowserShell : INotifyPropertyChanged
                 OnPropertyChanged(nameof(ActiveZoomLabel));
             };
         }
+    }
+
+    /// <summary>Raised when the WebView2 runtime is missing or refused to create a controller.</summary>
+    public event EventHandler<Exception>? RuntimeFailure;
+
+    /// <summary>Version of the installed Evergreen runtime, or null when it is not usable.</summary>
+    public static string? RuntimeVersion
+    {
+        get
+        {
+            try
+            {
+                var version = CoreWebView2Environment.GetAvailableBrowserVersionString();
+                return string.IsNullOrWhiteSpace(version) ? null : version;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>An accelerator key forwarded from a focused page; the window decides what it means.</summary>
+    public event EventHandler<KeyEventArgs>? ShortcutRequested;
+
+    private void OnViewPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Handled)
+        {
+            return;
+        }
+
+        ShortcutRequested?.Invoke(this, e);
     }
 
     public event EventHandler<bool>? FullScreenElementChanged;
@@ -3731,6 +3793,58 @@ public sealed class BrowserShell : INotifyPropertyChanged
         }
 
         Toast?.Invoke(this, "开始下载：" + record.FileName);
+    }
+
+    /// <summary>Raised when a `zhuo://` destination needs chrome the shell does not own.</summary>
+    public event EventHandler<InternalRoute>? InternalRouteRequested;
+
+    /// <summary>
+    /// Handles an in-app pseudo-URL instead of navigating to it. Returns false for anything the
+    /// shell does not recognise so the caller can navigate normally.
+    /// </summary>
+    public bool TryHandleInternalRoute(string url)
+    {
+        var route = InternalRoutePolicy.Parse(url);
+        switch (route)
+        {
+            case InternalRoute.Home:
+                if (_activeTab is { } active)
+                {
+                    ShowHome(active);
+                }
+
+                return true;
+            case InternalRoute.None:
+                return false;
+            default:
+                InternalRouteRequested?.Invoke(this, route);
+                return true;
+        }
+    }
+
+    /// <summary>
+    /// Leaves an HTML5 fullscreen element without also leaving window fullscreen. Esc used to call
+    /// <see cref="ToggleFullScreen"/> directly, restoring the chrome while the page stayed fullscreen.
+    /// </summary>
+    public bool ExitHtmlFullScreen()
+    {
+        if (_activeTab?.Core is not { ContainsFullScreenElement: true } core)
+        {
+            return false;
+        }
+
+        try
+        {
+            _ = core.ExecuteScriptAsync(
+                "document.fullscreenElement && document.exitFullscreen ? document.exitFullscreen() : 0;");
+        }
+        catch (Exception)
+        {
+            // The page may already be tearing the element down; the fullscreen-element event will
+            // follow either way.
+        }
+
+        return true;
     }
 
     /// <summary>Asked before a dangerous file type is written; returning false cancels the download.</summary>
