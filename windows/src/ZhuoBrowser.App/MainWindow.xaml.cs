@@ -2368,9 +2368,11 @@ public partial class MainWindow : Window
 
     private void UpdateDefaultBrowserStatus()
     {
-        DefaultBrowserStatus.Text = DefaultBrowserService.IsRegistered()
-            ? "已在当前用户注册为可选浏览器。请在系统设置中确认默认应用。"
-            : "尚未注册为默认浏览器。注册后可接收 http/https 链接与本地 HTML 文件。";
+        DefaultBrowserStatus.Text = DefaultBrowserService.IsDefaultBrowser
+            ? "当前已是默认浏览器。"
+            : DefaultBrowserService.IsRegistered()
+                ? "已登记为可选浏览器，但 Windows 尚未把 http/https 指向本应用；请在系统设置中确认默认应用。"
+                : "尚未注册为默认浏览器。注册后可接收 http/https 链接与本地 HTML 文件。";
     }
 
     private void UpdateAccountChrome()

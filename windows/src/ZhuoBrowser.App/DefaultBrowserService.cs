@@ -29,13 +29,45 @@ public static class DefaultBrowserService
         {
             using var command = Registry.CurrentUser.OpenSubKey(
                 DefaultBrowserPolicy.ClientKey + @"\shell\open\command");
-            return DefaultBrowserPolicy.IsZhuoCommand(command?.GetValue(null) as string);
+            var value = command?.GetValue(null) as string;
+            return DefaultBrowserPolicy.IsZhuoCommand(value) &&
+                   DefaultBrowserPolicy.RegistrationIsCurrent(value, ExecutablePath);
         }
         catch (Exception)
         {
             return false;
         }
     }
+
+    /// <summary>True when Windows actually routes http/https here (the user's own choice).</summary>
+    public static bool IsUserChoice()
+    {
+        try
+        {
+            foreach (var protocol in new[] { "http", "https" })
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\" +
+                    protocol + @"\UserChoice");
+                if (!DefaultBrowserPolicy.UserChoiceIsOurs(key?.GetValue("ProgId") as string))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The honest answer for the settings row: the capability keys exist, still point at this
+    /// executable, and Windows accepts us for both http and https.
+    /// </summary>
+    public static bool IsDefaultBrowser => IsRegistered() && IsUserChoice();
 
     public static bool Register()
     {

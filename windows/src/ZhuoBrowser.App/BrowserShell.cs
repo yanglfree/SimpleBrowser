@@ -43,6 +43,8 @@ public sealed class BrowserShell : INotifyPropertyChanged
     private readonly DispatcherTimer _downloadSaveTimer;
     private readonly List<ClosedTabSnapshot> _closedTabs = new();
     private readonly Dictionary<Guid, string> _httpsFallbacks = new();
+    private readonly HashSet<Guid> _suppressHistoryFor = new();
+    private readonly HashSet<Guid> _refreshAfterRestore = new();
     private readonly HashSet<Guid> _httpsRetried = new();
     private readonly HashSet<Guid> _pendingScroll = new();
     private readonly Dictionary<string, CoreWebView2Profile> _profiles = new(StringComparer.OrdinalIgnoreCase);
@@ -388,6 +390,12 @@ public sealed class BrowserShell : INotifyPropertyChanged
         return copy;
     }
 
+    /// <summary>Seconds since the tab was frozen, or 0 when it is (or was never) hibernated.</summary>
+    private static int HibernatedAgeSeconds(BrowserTab tab) =>
+        tab.HibernatedAtUnix <= 0
+            ? 0
+            : (int)Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - tab.HibernatedAtUnix);
+
     public async Task ActivateTabAsync(BrowserTab tab, int? targetPane = null)
     {
         if (!Tabs.Contains(tab))
@@ -407,12 +415,31 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         if (!tab.IsHome)
         {
-            var wasHibernated = tab.IsHibernated || tab.View is null;
+            var hasLiveView = tab.View?.CoreWebView2 is not null;
+            var wasHibernated = tab.IsHibernated || !hasLiveView;
+            var ageSeconds = HibernatedAgeSeconds(tab);
+            var decision = TabRestorePolicy.Evaluate(hasLiveView, hasSnapshot: wasHibernated || tab.ScrollY > 0, ageSeconds);
+
             await EnsureViewAsync(tab).ConfigureAwait(true);
             NavigateCoreIfNeeded(tab);
-            if (wasHibernated && tab.ScrollY > 0)
+
+            // The restore contract: a recent snapshot is trusted, an older one keeps its scroll but
+            // is badged, and a very old one is refreshed once the page comes back.
+            tab.IsStale = decision.ShowsStaleBadge;
+            if (decision.RestoresFromSnapshot)
             {
-                _pendingScroll.Add(tab.Id);
+                // A snapshot restore is not a new visit; counting it would inflate frecency and
+                // rewrite history every time the user wakes a frozen tab.
+                _suppressHistoryFor.Add(tab.Id);
+                if (tab.ScrollY > 0)
+                {
+                    _pendingScroll.Add(tab.Id);
+                }
+            }
+
+            if (decision.RefreshesAfterRestore)
+            {
+                _refreshAfterRestore.Add(tab.Id);
             }
         }
 
@@ -917,10 +944,14 @@ public sealed class BrowserShell : INotifyPropertyChanged
         if (tab.Core?.CanGoBack == true)
         {
             tab.Core.GoBack();
+            return;
         }
-        else if (tab.View is null && !tab.IsHome)
+
+        if (tab.View is null && !tab.IsHome)
         {
-            ShowHome(tab);
+            // The back stack lives in the (frozen) renderer, so waking the tab is what "back"
+            // means here; dropping to the start page would lose the page the user was reading.
+            _ = ActivateTabAsync(tab);
         }
     }
 
@@ -3209,6 +3240,10 @@ public sealed class BrowserShell : INotifyPropertyChanged
         tab.IsLoading = false;
         if (!e.IsSuccess)
         {
+            // A failed restore must not leave the "restored from snapshot" bookkeeping behind,
+            // otherwise the next real visit is silently left out of history.
+            _suppressHistoryFor.Remove(tab.Id);
+            _refreshAfterRestore.Remove(tab.Id);
             if (e.WebErrorStatus is CoreWebView2WebErrorStatus.ConnectionAborted or
                 CoreWebView2WebErrorStatus.OperationCanceled)
             {
@@ -3243,10 +3278,22 @@ public sealed class BrowserShell : INotifyPropertyChanged
         UpdateHistoryCapability(tab, core);
         SyncZoomToHost(tab);
 
-        if (!tab.IsPrivate && !tab.IsHome)
+        if (!tab.IsPrivate && !tab.IsHome && !_suppressHistoryFor.Remove(tab.Id))
         {
             History.Record(tab.Url, tab.Title);
             History.Save();
+        }
+
+        if (_refreshAfterRestore.Remove(tab.Id))
+        {
+            try
+            {
+                core.Reload();
+            }
+            catch (Exception)
+            {
+                // A page that navigated away mid-restore simply keeps the newer content.
+            }
         }
 
         try
@@ -3955,7 +4002,15 @@ public sealed class BrowserShell : INotifyPropertyChanged
             return;
         }
 
+        // A split-view pane 2 tab lives in the secondary host, so removing only from the primary
+        // one left a disposed WebView2 parented to the other pane.
+        if (view.Parent is Panel parent)
+        {
+            parent.Children.Remove(view);
+        }
+
         _contentHost?.Children.Remove(view);
+        _secondaryContentHost?.Children.Remove(view);
         try
         {
             view.Dispose();

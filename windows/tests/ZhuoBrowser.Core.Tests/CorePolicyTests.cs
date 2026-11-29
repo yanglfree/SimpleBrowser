@@ -174,7 +174,7 @@ public class SuggestionTests
             Array.Empty<Bookmark>(), SearchEngine.Baidu);
         var search = Assert.Single(suggestions);
         Assert.Equal(SuggestionKind.Search, search.Kind);
-        Assert.StartsWith("https://m.baidu.com/s?word=", search.Url);
+        Assert.StartsWith("https://www.baidu.com/s?wd=", search.Url);
     }
 
     [Fact]

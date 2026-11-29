@@ -608,6 +608,31 @@ public class DefaultBrowserTests
         Assert.Null(DefaultBrowserPolicy.ExecutableFromCommand(""));
         Assert.Equal("ms-settings:defaultapps", DefaultBrowserPolicy.SettingsUri);
     }
+
+    [Fact]
+    public void A_moved_portable_build_is_no_longer_reported_as_registered()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "zhuo-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var current = Path.Combine(directory, "ZhuoBrowser.exe");
+        File.WriteAllText(current, "stub");
+        var command = DefaultBrowserPolicy.OpenCommand(current);
+
+        Assert.True(DefaultBrowserPolicy.RegistrationIsCurrent(command, current));
+        Assert.False(DefaultBrowserPolicy.RegistrationIsCurrent(command, Path.Combine(directory, "Other.exe")));
+        Assert.False(DefaultBrowserPolicy.RegistrationIsCurrent(
+            "\"C:\\gone\\ZhuoBrowser.exe\" \"%1\"", current));
+        Assert.False(DefaultBrowserPolicy.RegistrationIsCurrent(null, current));
+    }
+
+    [Fact]
+    public void User_choice_must_name_our_prog_id()
+    {
+        Assert.True(DefaultBrowserPolicy.UserChoiceIsOurs(DefaultBrowserPolicy.ProgId));
+        Assert.True(DefaultBrowserPolicy.UserChoiceIsOurs("zhuobrowser.html"));
+        Assert.False(DefaultBrowserPolicy.UserChoiceIsOurs("ChromeHTML"));
+        Assert.False(DefaultBrowserPolicy.UserChoiceIsOurs(null));
+    }
 }
 
 public class ExtensionAndUpdateTests
