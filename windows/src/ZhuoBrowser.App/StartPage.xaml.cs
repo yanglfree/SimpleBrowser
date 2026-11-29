@@ -388,8 +388,15 @@ public partial class StartPage : UserControl
             _shell?.ToggleFavorite(bookmark.Url);
             RefreshChrome();
         };
+        var moveLeft = new MenuItem { Header = "左移一位" };
+        moveLeft.Click += (_, _) => MoveFavoriteTile(bookmark.Url, -1);
+        var moveRight = new MenuItem { Header = "右移一位" };
+        moveRight.Click += (_, _) => MoveFavoriteTile(bookmark.Url, 1);
         menu.Items.Add(edit);
         menu.Items.Add(manage);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(moveLeft);
+        menu.Items.Add(moveRight);
         menu.Items.Add(new Separator());
         menu.Items.Add(remove);
         button.ContextMenu = menu;
@@ -449,12 +456,35 @@ public partial class StartPage : UserControl
             _shell?.RemoveQuickSite(site.Url);
             RefreshChrome();
         };
+        var moveLeft = new MenuItem { Header = "左移一位" };
+        moveLeft.Click += (_, _) => MoveQuickSiteTile(site.Url, -1);
+        var moveRight = new MenuItem { Header = "右移一位" };
+        moveRight.Click += (_, _) => MoveQuickSiteTile(site.Url, 1);
         menu.Items.Add(open);
         menu.Items.Add(edit);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(moveLeft);
+        menu.Items.Add(moveRight);
         menu.Items.Add(new Separator());
         menu.Items.Add(remove);
         button.ContextMenu = menu;
         return button;
+    }
+
+    /// <summary>
+    /// Reordering had no caller at all, so the grid order could never change. A context-menu pair
+    /// is the accessible route (DESIGN.md: a drag gesture is never the only way to a task).
+    /// </summary>
+    private void MoveFavoriteTile(string url, int delta)
+    {
+        _shell?.MoveFavorite(url, delta);
+        RefreshChrome();
+    }
+
+    private void MoveQuickSiteTile(string url, int delta)
+    {
+        _shell?.MoveQuickSite(url, delta);
+        RefreshChrome();
     }
 
     /// <summary>74-px tile matching the macOS FavoritesSectionView: 56-px icon + two-line title.</summary>
