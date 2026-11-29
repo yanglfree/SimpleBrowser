@@ -702,7 +702,7 @@
                                         <Button Content="安装扩展包…" Style="{StaticResource GhostButton}"
                                                 Margin="0,0,6,6" Click="OnInstallExtensionPackage" />
                                     </WrapPanel>
-                                    <TextBlock Text="支持 Chrome/Edge 解压扩展（manifest.json，MV2/MV3）与 .zip/.crx 扩展包；扩展按个人资料隔离，启用状态与已安装列表会随账号同步。"
+                                    <TextBlock Text="支持 Chrome/Edge 解压扩展（manifest.json，MV2/MV3）与 .zip/.crx 扩展包。WebView2 会把扩展加载到整个浏览器进程，无法按个人资料分别启用；无痕标签页只加载明确允许在无痕模式运行的扩展。启用状态与已安装列表会随账号同步。"
                                                Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,4" />
 
                                     <TextBlock Text="更新" Style="{StaticResource SectionHeader}" />

@@ -2328,7 +2328,11 @@ public sealed class BrowserShell : INotifyPropertyChanged
         return true;
     }
 
-    public bool RemoveProfile(string name)
+    /// <summary>
+    /// Removes a profile, its open tabs and its WebView2 data directory. Leaving the partition on
+    /// disk would let a re-created profile name inherit the old cookies and logins.
+    /// </summary>
+    public async Task<bool> RemoveProfileAsync(string name)
     {
         var match = Settings.Profiles.FirstOrDefault(item =>
             item.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -2337,6 +2341,29 @@ public sealed class BrowserShell : INotifyPropertyChanged
             Toast?.Invoke(this, "默认资料不能删除");
             return false;
         }
+
+        foreach (var tab in Tabs.Where(tab =>
+                     !tab.IsPrivate && tab.ProfileName.Equals(match, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            await CloseTabAsync(tab).ConfigureAwait(true);
+        }
+
+        var runtimeName = ProfilePolicy.RuntimeProfileName(match, ProfilePolicy.DefaultName) ?? match;
+        if (_profiles.Remove(runtimeName, out var profile))
+        {
+            try
+            {
+                profile.Delete();
+            }
+            catch (Exception)
+            {
+                // The profile can already be gone (crash recovery); the settings edit still stands.
+            }
+        }
+
+        _profiles.Remove(match);
+        _extensionsApplied.Remove(match);
+        _extensionsApplied.Remove(runtimeName);
 
         Settings.Profiles.Remove(match);
         if (Settings.ActiveProfile.Equals(match, StringComparison.OrdinalIgnoreCase))
@@ -3160,6 +3187,14 @@ public sealed class BrowserShell : INotifyPropertyChanged
             // problem, never for a certificate failure (that would defeat the upgrade entirely).
             if (_httpsFallbacks.Remove(tab.Id, out var original))
             {
+                if (!SecurityPolicy.AllowsCleartextFallback(ClassifySecureConnectionFault(e.WebErrorStatus)))
+                {
+                    _httpsRetried.Add(tab.Id);
+                    tab.IsReader = false;
+                    Toast?.Invoke(this, "安全连接证书无效，已阻止改用 HTTP 打开");
+                    return;
+                }
+
                 _httpsRetried.Add(tab.Id);
                 Toast?.Invoke(this, "安全连接不可用，已改用 HTTP 打开");
                 core.Navigate(original);
@@ -3218,6 +3253,26 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         SaveSessionSoon();
     }
+
+    /// <summary>Groups WebView2's error codes into the decision <see cref="SecurityPolicy"/> makes.</summary>
+    private static SecureConnectionFault ClassifySecureConnectionFault(CoreWebView2WebErrorStatus status) =>
+        status switch
+        {
+            CoreWebView2WebErrorStatus.CannotConnect => SecureConnectionFault.ConnectionRefused,
+            CoreWebView2WebErrorStatus.ConnectionAborted => SecureConnectionFault.ConnectionReset,
+            CoreWebView2WebErrorStatus.ConnectionReset => SecureConnectionFault.ConnectionReset,
+            CoreWebView2WebErrorStatus.Disconnected => SecureConnectionFault.ConnectionReset,
+            CoreWebView2WebErrorStatus.Timeout => SecureConnectionFault.Timeout,
+            CoreWebView2WebErrorStatus.ServerUnreachable => SecureConnectionFault.ServerUnreachable,
+            CoreWebView2WebErrorStatus.ErrorHttpInvalidServerResponse => SecureConnectionFault.InvalidServerResponse,
+            CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect => SecureConnectionFault.CertificateInvalid,
+            CoreWebView2WebErrorStatus.CertificateExpired => SecureConnectionFault.CertificateInvalid,
+            CoreWebView2WebErrorStatus.CertificateIsInvalid => SecureConnectionFault.CertificateInvalid,
+            CoreWebView2WebErrorStatus.CertificateRevoked => SecureConnectionFault.CertificateInvalid,
+            CoreWebView2WebErrorStatus.ClientCertificateContainsErrors => SecureConnectionFault.CertificateInvalid,
+            CoreWebView2WebErrorStatus.OperationCanceled => SecureConnectionFault.Canceled,
+            _ => SecureConnectionFault.Unknown,
+        };
 
     private void OnSourceChanged(BrowserTab tab, CoreWebView2 core)
     {
@@ -3873,52 +3928,153 @@ public sealed class BrowserShell : INotifyPropertyChanged
             return;
         }
 
-        var profile = _activeTab?.Core?.Profile ?? _profile;
-        if (profile is null)
-        {
-            Toast?.Invoke(this, "请先打开一个页面");
-            return;
-        }
-
+        var profiles = KnownProfiles();
+        WebView2? temporary = null;
         try
         {
-            await profile.ClearBrowsingDataAsync(ToWebKinds(kinds)).ConfigureAwait(true);
+            if (profiles.Count == 0)
+            {
+                // All tabs can be frozen on the native start page, which leaves no controller and
+                // therefore no profile to clear. A throwaway controller gives the environment one.
+                temporary = await CreateTemporaryViewAsync().ConfigureAwait(true);
+                if (temporary?.CoreWebView2?.Profile is { } fallback)
+                {
+                    profiles.Add(fallback);
+                }
+            }
+
+            if (profiles.Count == 0)
+            {
+                Toast?.Invoke(this, "没有可清除的浏览数据");
+                return;
+            }
+
+            var cleared = 0;
+            foreach (var profile in profiles)
+            {
+                try
+                {
+                    await profile.ClearBrowsingDataAsync(ToWebKinds(kinds)).ConfigureAwait(true);
+                    cleared++;
+                }
+                catch (Exception)
+                {
+                    // One broken partition must not stop the rest; the toast reports the shortfall.
+                }
+            }
+
+            if (cleared == 0)
+            {
+                Toast?.Invoke(this, "清除浏览数据失败");
+                return;
+            }
+
+            if (kinds.HasFlag(BrowsingDataKinds.History))
+            {
+                History.Clear();
+                History.Save();
+            }
+
+            if (kinds.HasFlag(BrowsingDataKinds.Downloads))
+            {
+                DownloadsStore.ClearAll();
+                Downloads.Clear();
+                DownloadsStore.Save();
+            }
+
+            if (kinds.HasFlag(BrowsingDataKinds.SiteSettings))
+            {
+                Settings.PermissionGrants.Clear();
+                Settings.SiteZoomLevels.Clear();
+                SaveSettings();
+            }
+
+            if (kinds.HasFlag(BrowsingDataKinds.Cookies))
+            {
+                FaviconCache.Clear();
+            }
+
+            LibraryChanged?.Invoke(this, EventArgs.Empty);
+            OnPropertyChanged(nameof(DownloadCount));
+            OnPropertyChanged(nameof(ActiveDownloadCount));
+            Toast?.Invoke(
+                this,
+                cleared < profiles.Count
+                    ? "部分个人资料未能清除"
+                    : profiles.Count > 1 ? $"已清除所选浏览数据（{profiles.Count} 个资料）" : "已清除所选浏览数据");
         }
-        catch (Exception ex)
+        finally
         {
-            Toast?.Invoke(this, "清除浏览数据失败：" + ex.Message);
-            return;
+            if (temporary is not null)
+            {
+                _contentHost?.Children.Remove(temporary);
+                try
+                {
+                    temporary.Dispose();
+                }
+                catch (Exception)
+                {
+                    // WebView2 teardown races with the clear; the COM object is gone either way.
+                }
+            }
+        }
+    }
+
+    /// <summary>Every WebView2 profile this session has touched, deduplicated by identity.</summary>
+    private List<CoreWebView2Profile> KnownProfiles()
+    {
+        var profiles = new List<CoreWebView2Profile>();
+        void Include(CoreWebView2Profile? profile)
+        {
+            if (profile is not null && !profiles.Any(existing => ReferenceEquals(existing, profile)))
+            {
+                profiles.Add(profile);
+            }
         }
 
-        if (kinds.HasFlag(BrowsingDataKinds.History))
+        foreach (var tab in Tabs)
         {
-            History.Clear();
-            History.Save();
+            Include(tab.Core?.Profile);
         }
 
-        if (kinds.HasFlag(BrowsingDataKinds.Downloads))
+        Include(_profile);
+        foreach (var candidate in _profiles.Values)
         {
-            DownloadsStore.ClearAll();
-            Downloads.Clear();
-            DownloadsStore.Save();
+            Include(candidate);
         }
 
-        if (kinds.HasFlag(BrowsingDataKinds.SiteSettings))
+        return profiles;
+    }
+
+    /// <summary>Hosts a hidden WebView2 just long enough to expose the environment's profile.</summary>
+    private async Task<WebView2?> CreateTemporaryViewAsync()
+    {
+        var host = _contentHost ?? _secondaryContentHost;
+        if (host is null)
         {
-            Settings.PermissionGrants.Clear();
-            Settings.SiteZoomLevels.Clear();
-            SaveSettings();
+            return null;
         }
 
-        if (kinds.HasFlag(BrowsingDataKinds.Cookies))
+        var view = new WebView2 { Visibility = Visibility.Hidden };
+        try
         {
-            FaviconCache.Clear();
-        }
+            var environment = await GetEnvironmentAsync().ConfigureAwait(true);
+            host.Children.Add(view);
+            var options = environment.CreateCoreWebView2ControllerOptions();
+            if (ProfilePolicy.RuntimeProfileName(Settings.ActiveProfile, ProfilePolicy.DefaultName) is { } runtimeName)
+            {
+                options.ProfileName = runtimeName;
+            }
 
-        LibraryChanged?.Invoke(this, EventArgs.Empty);
-        OnPropertyChanged(nameof(DownloadCount));
-        OnPropertyChanged(nameof(ActiveDownloadCount));
-        Toast?.Invoke(this, "已清除所选浏览数据");
+            await view.EnsureCoreWebView2Async(environment, options).ConfigureAwait(true);
+            return view;
+        }
+        catch (Exception)
+        {
+            host.Children.Remove(view);
+            view.Dispose();
+            return null;
+        }
     }
 
     private static CoreWebView2BrowsingDataKinds ToWebKinds(BrowsingDataKinds kinds)
@@ -3926,7 +4082,13 @@ public sealed class BrowserShell : INotifyPropertyChanged
         var result = (CoreWebView2BrowsingDataKinds)0;
         if (kinds.HasFlag(BrowsingDataKinds.Cookies))
         {
-            result |= CoreWebView2BrowsingDataKinds.Cookies;
+            // Local/session storage, IndexedDB, service workers and the cache storage API are part
+            // of "site login state" for a user; leaving them behind signs the user back in.
+            result |= CoreWebView2BrowsingDataKinds.Cookies |
+                      CoreWebView2BrowsingDataKinds.AllDomStorage |
+                      CoreWebView2BrowsingDataKinds.IndexedDb |
+                      CoreWebView2BrowsingDataKinds.ServiceWorkers |
+                      CoreWebView2BrowsingDataKinds.CacheStorage;
         }
 
         if (kinds.HasFlag(BrowsingDataKinds.Cache))

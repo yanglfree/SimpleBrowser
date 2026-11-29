@@ -288,3 +288,25 @@ public class ScriptTests
         Assert.Equal(UrlPolicy.HomeUrl, snapshot.Tabs[0].Url);
     }
 }
+
+public class SecureConnectionFallbackTests
+{
+    [Fact]
+    public void Certificate_failures_never_downgrade_to_cleartext()
+    {
+        Assert.False(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.CertificateInvalid));
+        Assert.False(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.Unknown));
+        Assert.False(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.Canceled));
+    }
+
+    [Fact]
+    public void A_host_without_a_working_tls_listener_may_fall_back()
+    {
+        Assert.True(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.ConnectionRefused));
+        Assert.True(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.ConnectionReset));
+        Assert.True(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.Timeout));
+        Assert.True(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.ServerUnreachable));
+        Assert.True(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.InvalidServerResponse));
+        Assert.True(SecurityPolicy.AllowsCleartextFallback(SecureConnectionFault.ProtocolUnsupported));
+    }
+}

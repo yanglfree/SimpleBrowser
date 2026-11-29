@@ -11,6 +11,24 @@ public enum TrackingPreventionLevel
     Strict = 3,
 }
 
+/// <summary>
+/// Why a secure navigation failed. The HTTPS-first setting may retry the original http:// address
+/// for a refused/reset/broken connection, but never for a certificate problem: downgrading a
+/// certificate failure to cleartext would hand the user to the interception the upgrade avoided.
+/// </summary>
+public enum SecureConnectionFault
+{
+    Unknown = 0,
+    ConnectionRefused,
+    ConnectionReset,
+    Timeout,
+    ServerUnreachable,
+    InvalidServerResponse,
+    ProtocolUnsupported,
+    CertificateInvalid,
+    Canceled,
+}
+
 /// <summary>Browsing data that "clear on exit" can remove, one flag per WebView2 data kind.</summary>
 [Flags]
 public enum BrowsingDataKinds
@@ -76,6 +94,21 @@ public static class SecurityPolicy
         var builder = new UriBuilder(parsed) { Scheme = Uri.UriSchemeHttps, Port = -1 };
         return builder.Uri.AbsoluteUri;
     }
+
+    /// <summary>
+    /// True only for faults that mean "this host has no working TLS listener". A certificate
+    /// failure, an authentication challenge or an unexpected renderer error must surface as itself.
+    /// </summary>
+    public static bool AllowsCleartextFallback(SecureConnectionFault fault) => fault switch
+    {
+        SecureConnectionFault.ConnectionRefused => true,
+        SecureConnectionFault.ConnectionReset => true,
+        SecureConnectionFault.Timeout => true,
+        SecureConnectionFault.ServerUnreachable => true,
+        SecureConnectionFault.InvalidServerResponse => true,
+        SecureConnectionFault.ProtocolUnsupported => true,
+        _ => false,
+    };
 
     /// <summary>True when the upgrade should be remembered so a failed HTTPS attempt can retry HTTP.</summary>
     public static bool IsHttpsUpgrade(string original, string requested) =>

@@ -890,9 +890,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnRemoveProfile(object sender, RoutedEventArgs e)
+    private async void OnRemoveProfile(object sender, RoutedEventArgs e)
     {
-        if (_shell.RemoveProfile(_shell.ActiveProfile))
+        if (await _shell.RemoveProfileAsync(_shell.ActiveProfile))
         {
             PopulateProfileList();
             UpdateProfileChrome();
