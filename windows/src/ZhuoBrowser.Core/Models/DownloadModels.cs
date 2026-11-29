@@ -92,11 +92,10 @@ public static class DownloadPolicy
             return fallback;
         }
 
-        var invalid = Path.GetInvalidFileNameChars();
         var builder = new System.Text.StringBuilder(value.Length);
         foreach (var ch in value)
         {
-            builder.Append(invalid.Contains(ch) ? '_' : ch);
+            builder.Append(IsFileNameIllegal(ch) ? '_' : ch);
         }
 
         var cleaned = builder.ToString().Trim().TrimEnd('.', ' ');
@@ -151,6 +150,14 @@ public static class DownloadPolicy
 
         return "download-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
     }
+
+    /// <summary>
+    /// Windows' reserved filename characters plus the control range. The set is fixed rather than
+    /// <see cref="Path.GetInvalidFileNameChars"/> so the same name is produced and asserted on every
+    /// host (the test suite runs on macOS too).
+    /// </summary>
+    public static bool IsFileNameIllegal(char ch) =>
+        ch < 32 || ch is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*';
 
     /// <summary>Bytes as a short human label; keeps one decimal for MB/GB.</summary>
     public static string FormatBytes(long bytes)
