@@ -93,21 +93,27 @@ public struct ExtensionManagerView: View {
 
             // 3. Extension Cards Grid / List
             ScrollView(.vertical, showsIndicators: true) {
-                if filteredExtensions.isEmpty {
-                    emptyStateView
-                } else {
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(minimum: 340), spacing: 14),
-                            GridItem(.flexible(minimum: 340), spacing: 14)
-                        ],
-                        spacing: 14
-                    ) {
-                        ForEach(filteredExtensions) { ext in
-                            extensionCard(ext)
-                        }
+                VStack(alignment: .leading, spacing: 0) {
+                    if !extensionManager.pendingExtensions.isEmpty {
+                        pendingExtensionsSection
                     }
-                    .padding(20)
+
+                    if filteredExtensions.isEmpty {
+                        emptyStateView
+                    } else {
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.flexible(minimum: 340), spacing: 14),
+                                GridItem(.flexible(minimum: 340), spacing: 14)
+                            ],
+                            spacing: 14
+                        ) {
+                            ForEach(filteredExtensions) { ext in
+                                extensionCard(ext)
+                            }
+                        }
+                        .padding(20)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -531,6 +537,52 @@ public struct ExtensionManagerView: View {
                 .frame(maxWidth: 420)
         }
         .frame(maxWidth: .infinity, minHeight: 320)
+    }
+
+    /// Records synced from Windows that cannot be installed from a payload; installing the same
+    /// extension locally adopts the synced choices automatically.
+    private var pendingExtensionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.icloud")
+                    .font(.system(size: 11))
+                    .foregroundColor(.accentColor)
+                Text("来自其他设备")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(extensionManager.pendingExtensions.count)")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+
+            Text("这些扩展是在其他设备上安装的，本机还没有对应代码；安装同一扩展后会自动沿用同步的启用状态与站点权限。")
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ForEach(extensionManager.pendingExtensions) { pending in
+                HStack(spacing: 8) {
+                    Image(systemName: "puzzlepiece.extension.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                    Text(pending.manifest.name)
+                        .font(.system(size: 12, weight: .medium))
+                    Text("v\(pending.manifest.version)")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text(pending.isEnabled ? "已启用" : "已停用")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .cornerRadius(8)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
     }
 }
 

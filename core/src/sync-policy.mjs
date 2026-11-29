@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 export const TOMBSTONE_RETENTION_MS = 60 * 24 * 60 * 60 * 1000;
 
 export const MAINLAND_TIMEZONES = new Set([
@@ -527,5 +529,163 @@ export function mergeArticlesMeta(localPayload = {}, remotePayload = {}, nowMs =
     articles,
     tombstones,
     updatedAt: nowMs
+  };
+}
+
+// ── Extensions ───────────────────────────────────────────────────────────────
+// Chrome-style extension preferences. Only identity + user choices sync; the code, the install
+// folder and WebView2/WKWebView ids stay on the device. Both clients derive the same
+// fingerprint from name+version so an unpacked extension (id seeded from a machine path) can
+// still be matched on the other machine.
+
+export const EXTENSION_SYNC_SOURCES = Object.freeze(['built_in', 'unpacked', 'packaged', 'user_script']);
+export const EXTENSION_SYNC_HOST_ACCESS = Object.freeze(['on_all_sites', 'on_specific_sites', 'on_click']);
+
+/** Canonical fingerprint for matching an extension across devices with different ids. */
+export function extensionFingerprint(name, version) {
+  const canonicalName = String(name ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  const canonicalVersion = String(version ?? '').trim().toLowerCase() || '0';
+  const digest = createHash('sha256').update(`${canonicalName}\u0000${canonicalVersion}`).digest('hex');
+  return digest.slice(0, 16);
+}
+
+function normalizeHostList(raw) {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set();
+  const hosts = [];
+  for (const value of raw) {
+    const host = String(value ?? '').trim().toLowerCase();
+    if (!host || seen.has(host)) {
+      continue;
+    }
+    seen.add(host);
+    hosts.push(host);
+  }
+  return hosts.sort();
+}
+
+function normalizeExtensionRecord(raw, nowMs) {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const id = String(raw.id ?? '').trim();
+  if (!id) {
+    return null;
+  }
+  const name = String(raw.name ?? '').trim() || id;
+  const version = String(raw.version ?? '').trim() || '0';
+  const source = EXTENSION_SYNC_SOURCES.includes(raw.source) ? raw.source : 'unpacked';
+  const hostAccess = EXTENSION_SYNC_HOST_ACCESS.includes(raw.hostAccess) ? raw.hostAccess : 'on_all_sites';
+  const installedAt = normalizeTimestampMs(raw.installedAt, nowMs);
+  const updatedAt = normalizeTimestampMs(raw.updatedAt, installedAt);
+  const fingerprint = String(raw.fingerprint ?? '').trim() || extensionFingerprint(name, version);
+  return {
+    id,
+    name,
+    version,
+    source,
+    enabled: raw.enabled !== false,
+    pinnedToToolbar: raw.pinnedToToolbar !== false,
+    allowInPrivate: Boolean(raw.allowInPrivate),
+    hostAccess,
+    allowedHosts: normalizeHostList(raw.allowedHosts),
+    blockedHosts: normalizeHostList(raw.blockedHosts),
+    fingerprint,
+    installedAt,
+    updatedAt
+  };
+}
+
+/**
+ * Deterministic per-extension newest-wins merge with tombstones, matching the bookmark scope:
+ * an uninstall on one device must not be resurrected by another device's stale record.
+ */
+export function mergeExtensionSync(localPayload = {}, remotePayload = {}, nowMs = Date.now()) {
+  const tombstonesMap = new Map();
+  for (const raw of [
+    ...(localPayload.tombstones ?? []),
+    ...(remotePayload.tombstones ?? [])
+  ]) {
+    const id = String(raw?.id ?? '').trim();
+    if (!id) {
+      continue;
+    }
+    const deletedAt = normalizeTimestampMs(raw.deletedAt, nowMs);
+    const existing = tombstonesMap.get(id);
+    if (!existing || deletedAt > existing.deletedAt) {
+      tombstonesMap.set(id, { id, deletedAt });
+    }
+  }
+
+  const cutoff = nowMs - TOMBSTONE_RETENTION_MS;
+  // Sorted by id so every client emits byte-identical tombstone order (C#/Swift sort too).
+  const tombstones = Array.from(tombstonesMap.values())
+    .filter((tb) => tb.deletedAt >= cutoff)
+    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+
+  const merged = new Map();
+  for (const raw of [...(localPayload.extensions ?? []), ...(remotePayload.extensions ?? [])]) {
+    const candidate = normalizeExtensionRecord(raw, nowMs);
+    if (!candidate) {
+      continue;
+    }
+    const existing = merged.get(candidate.id);
+    if (!existing || candidate.updatedAt > existing.updatedAt) {
+      merged.set(candidate.id, candidate);
+    }
+  }
+
+  const live = new Map();
+  for (const record of merged.values()) {
+    const tomb = tombstonesMap.get(record.id);
+    if (tomb && tomb.deletedAt >= record.updatedAt) {
+      continue;
+    }
+    live.set(record.id, record);
+  }
+
+  // Two devices can hold the same unpacked extension under different path-seeded ids; the
+  // fingerprint collapses them so the scope converges on one record instead of two.
+  const byFingerprint = new Map();
+  for (const record of live.values()) {
+    const key = record.fingerprint || record.id;
+    const existing = byFingerprint.get(key);
+    if (!existing) {
+      byFingerprint.set(key, record);
+      continue;
+    }
+    const winner = record.updatedAt > existing.updatedAt
+      ? record
+      : record.updatedAt < existing.updatedAt
+        ? existing
+        : (record.id < existing.id ? record : existing);
+    byFingerprint.set(key, winner);
+  }
+
+  const extensions = Array.from(byFingerprint.values()).sort((a, b) => {
+    if (a.installedAt !== b.installedAt) {
+      return a.installedAt - b.installedAt;
+    }
+    return a.id.localeCompare(b.id);
+  });
+
+  const liveIds = new Set(extensions.map((record) => record.id));
+  const updatedAt = Math.max(
+    normalizeTimestampMs(localPayload.updatedAt, 0),
+    normalizeTimestampMs(remotePayload.updatedAt, 0),
+    ...extensions.map((record) => record.updatedAt),
+    ...tombstones.map((tb) => tb.deletedAt),
+    nowMs
+  );
+
+  return {
+    extensions,
+    tombstones: tombstones.filter((tb) => !liveIds.has(tb.id)),
+    updatedAt
   };
 }

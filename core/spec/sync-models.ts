@@ -14,7 +14,8 @@ export type SyncScopeName =
   | 'settings'
   | 'site_controls'
   | 'device_tabs'
-  | 'articles_meta';
+  | 'articles_meta'
+  | 'extensions';
 
 export interface AuthProviderDescriptor {
   id: AuthProviderId;
@@ -115,7 +116,6 @@ export interface SyncDeviceTabEntry {
   url: string;
   lastVisitedAt: number;
 }
-
 export interface SyncDeviceTabSnapshot {
   deviceId: string;
   deviceName: string;
@@ -170,5 +170,44 @@ export interface SyncArticleTombstone {
 export interface SyncArticlesMetaScopePayload {
   articles: SyncArticleMetaRecord[];
   tombstones: SyncArticleTombstone[];
+  updatedAt: number;
+}
+
+/** Where an installed extension came from; mirrors the macOS `ExtensionSourceKind`. */
+export type ExtensionSyncSource = 'built_in' | 'unpacked' | 'packaged' | 'user_script';
+
+/** Chrome-style host access policy; mirrors the macOS `ExtensionHostAccessMode`. */
+export type ExtensionSyncHostAccess = 'on_all_sites' | 'on_specific_sites' | 'on_click';
+
+/**
+ * Extension preference record. Code and folders never leave the device: only the identity plus
+ * the choices a user made about it, so a second device can adopt them once the same extension
+ * exists there (or is bundled). `fingerprint` is a stable hash of name+version, used to match an
+ * unpacked extension whose Chrome-style id is seeded from a machine-specific path.
+ */
+export interface SyncExtensionRecord {
+  id: string;
+  name: string;
+  version: string;
+  source: ExtensionSyncSource;
+  enabled: boolean;
+  pinnedToToolbar: boolean;
+  allowInPrivate: boolean;
+  hostAccess: ExtensionSyncHostAccess;
+  allowedHosts: string[];
+  blockedHosts: string[];
+  fingerprint: string;
+  installedAt: number;
+  updatedAt: number;
+}
+
+export interface SyncExtensionTombstone {
+  id: string;
+  deletedAt: number;
+}
+
+export interface SyncExtensionsScopePayload {
+  extensions: SyncExtensionRecord[];
+  tombstones: SyncExtensionTombstone[];
   updatedAt: number;
 }

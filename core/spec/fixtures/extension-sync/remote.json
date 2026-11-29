@@ -1,0 +1,36 @@
+{
+  "extensions": [
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "name": "dark reader",
+      "version": "4.9.1",
+      "source": "unpacked",
+      "enabled": false,
+      "pinnedToToolbar": false,
+      "allowInPrivate": true,
+      "hostAccess": "on_specific_sites",
+      "allowedHosts": ["Example.com", "example.com"],
+      "blockedHosts": [],
+      "fingerprint": "6de57237a53d1341",
+      "installedAt": 1760000000000,
+      "updatedAt": 1760000400000
+    },
+    {
+      "id": "dddddddddddddddddddddddddddddddd",
+      "name": "Only On Mac",
+      "version": "3.0.0",
+      "source": "packaged",
+      "enabled": true,
+      "pinnedToToolbar": true,
+      "allowInPrivate": false,
+      "hostAccess": "on_all_sites",
+      "allowedHosts": [],
+      "blockedHosts": [],
+      "fingerprint": "850e2d70c135c558",
+      "installedAt": 1760000050000,
+      "updatedAt": 1760000400000
+    }
+  ],
+  "tombstones": [{ "id": "cccccccccccccccccccccccccccccccc", "deletedAt": 1760000600000 }],
+  "updatedAt": 1760000600000
+}

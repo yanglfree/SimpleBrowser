@@ -21,6 +21,13 @@ public final class ExtensionManager: ObservableObject {
     @Published public private(set) var contextMenuItems: [ExtensionContextMenuItem] = []
     @Published public var lastOperationBanner: String? = nil
 
+    /// Records synced from another device that are not installed here; adopting one happens when the
+    /// same extension (id or fingerprint) is installed locally.
+    @Published public private(set) var pendingExtensions: [InstalledExtension] = []
+    /// Last `extensions` scope version acknowledged by the sync service.
+    public private(set) var syncedVersion: Int = 0
+    private var syncTombstones: [ExtensionSyncTombstone] = []
+
     public weak var session: BrowserSession?
 
     public let rootDirectory: URL
@@ -45,6 +52,10 @@ public final class ExtensionManager: ObservableObject {
     private struct PersistedRegistry: Codable {
         var isDeveloperMode: Bool
         var extensions: [InstalledExtension]
+        // Optional so registries written before cross-device sync still decode.
+        var pendingExtensions: [InstalledExtension]?
+        var syncTombstones: [ExtensionSyncTombstone]?
+        var syncedVersion: Int?
     }
 
     public init(
@@ -125,6 +136,9 @@ public final class ExtensionManager: ObservableObject {
         }
 
         self.isDeveloperMode = savedRegistry.isDeveloperMode
+        self.pendingExtensions = savedRegistry.pendingExtensions ?? []
+        self.syncTombstones = savedRegistry.syncTombstones ?? []
+        self.syncedVersion = savedRegistry.syncedVersion ?? 0
         var merged: [InstalledExtension] = []
         let savedByID = Dictionary(uniqueKeysWithValues: savedRegistry.extensions.map { ($0.id, $0) })
 
@@ -166,7 +180,10 @@ public final class ExtensionManager: ObservableObject {
     public func persistRegistry() {
         let snapshot = PersistedRegistry(
             isDeveloperMode: isDeveloperMode,
-            extensions: extensions
+            extensions: extensions,
+            pendingExtensions: pendingExtensions,
+            syncTombstones: syncTombstones,
+            syncedVersion: syncedVersion
         )
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         try? data.write(to: registryFileURL, options: .atomic)
@@ -398,16 +415,45 @@ public final class ExtensionManager: ObservableObject {
 
     private func upsertExtension(_ item: InstalledExtension) {
         iconCache.removeValue(forKey: item.id)
-        if let idx = extensions.firstIndex(where: { $0.id == item.id }) {
-            var updated = item
-            updated.installedAt = extensions[idx].installedAt
-            updated.updatedAt = Date()
-            extensions[idx] = updated
+        var incoming = adoptPendingPreferences(into: item)
+        if let idx = extensions.firstIndex(where: { $0.id == incoming.id }) {
+            incoming.installedAt = extensions[idx].installedAt
+            incoming.updatedAt = Date()
+            extensions[idx] = incoming
         } else {
-            extensions.append(item)
+            extensions.append(incoming)
         }
         persistRegistry()
         syncAllOpenTabs(evaluateLiveScripts: true)
+        scheduleCloudSync()
+    }
+
+    /// Debounced account sync for the `extensions` scope; a no-op when signed out. Hopped onto the
+    /// main actor because `AccountManager` is `@MainActor` and this manager is not isolated.
+    private func scheduleCloudSync() {
+        Task { @MainActor in
+            AccountManager.shared.scheduleExtensionSync()
+        }
+    }
+
+    /// A first local install inherits the choices synced from another device (匹配 id 或指纹).
+    private func adoptPendingPreferences(into item: InstalledExtension) -> InstalledExtension {
+        guard !pendingExtensions.isEmpty else { return item }
+        let fingerprint = ExtensionSyncPolicy.fingerprint(for: item)
+        guard let idx = pendingExtensions.firstIndex(where: { pending in
+            pending.id == item.id || ExtensionSyncPolicy.fingerprint(for: pending) == fingerprint
+        }) else { return item }
+
+        let pending = pendingExtensions.remove(at: idx)
+        var adopted = item
+        adopted.isEnabled = pending.isEnabled
+        adopted.isPinnedToToolbar = pending.isPinnedToToolbar
+        adopted.allowInPrivateBrowsing = pending.allowInPrivateBrowsing
+        adopted.hostAccessMode = pending.hostAccessMode
+        adopted.customAllowedHosts = pending.customAllowedHosts
+        adopted.blockedHosts = pending.blockedHosts
+        adopted.updatedAt = max(pending.updatedAt, item.updatedAt)
+        return adopted
     }
 
     // MARK: - Extension Lifecycle & Permissions Mutation
@@ -426,6 +472,7 @@ public final class ExtensionManager: ObservableObject {
         }
         persistRegistry()
         syncAllOpenTabs(evaluateLiveScripts: enabled)
+        scheduleCloudSync()
     }
 
     public func togglePinToToolbar(id: String) {
@@ -433,6 +480,7 @@ public final class ExtensionManager: ObservableObject {
         extensions[idx].isPinnedToToolbar.toggle()
         extensions[idx].updatedAt = Date()
         persistRegistry()
+        scheduleCloudSync()
     }
 
     public func setAllowInPrivateBrowsing(id: String, allowed: Bool) {
@@ -441,6 +489,7 @@ public final class ExtensionManager: ObservableObject {
         extensions[idx].updatedAt = Date()
         persistRegistry()
         syncAllOpenTabs(evaluateLiveScripts: false)
+        scheduleCloudSync()
     }
 
     public func setHostAccessMode(id: String, mode: ExtensionHostAccessMode) {
@@ -449,6 +498,7 @@ public final class ExtensionManager: ObservableObject {
         extensions[idx].updatedAt = Date()
         persistRegistry()
         syncAllOpenTabs(evaluateLiveScripts: true)
+        scheduleCloudSync()
     }
 
     public func addAllowedHost(id: String, host: String) {
@@ -459,6 +509,7 @@ public final class ExtensionManager: ObservableObject {
             extensions[idx].updatedAt = Date()
             persistRegistry()
             syncAllOpenTabs(evaluateLiveScripts: true)
+            scheduleCloudSync()
         }
     }
 
@@ -468,6 +519,7 @@ public final class ExtensionManager: ObservableObject {
         extensions[idx].updatedAt = Date()
         persistRegistry()
         syncAllOpenTabs(evaluateLiveScripts: false)
+        scheduleCloudSync()
     }
 
     public func toggleBlockHost(id: String, host: String) {
@@ -481,6 +533,7 @@ public final class ExtensionManager: ObservableObject {
         extensions[idx].updatedAt = Date()
         persistRegistry()
         syncAllOpenTabs(evaluateLiveScripts: true)
+        scheduleCloudSync()
     }
 
     @discardableResult
@@ -498,6 +551,7 @@ public final class ExtensionManager: ObservableObject {
             extensions[idx].updatedAt = Date()
             persistRegistry()
             syncAllOpenTabs(evaluateLiveScripts: true)
+            scheduleCloudSync()
             showBanner("已重新加载「\(reloadedManifest.name)」")
             return true
         } catch {
@@ -546,6 +600,7 @@ public final class ExtensionManager: ObservableObject {
             persistRegistry()
             syncAllOpenTabs(evaluateLiveScripts: false)
             showBanner("已禁用并重置内置扩展「\(ext.manifest.name)」")
+            scheduleCloudSync()
             return
         }
 
@@ -557,8 +612,10 @@ public final class ExtensionManager: ObservableObject {
         }
         extensions.remove(at: idx)
         iconCache.removeValue(forKey: id)
+        recordSyncTombstone(id: id)
         persistRegistry()
         syncAllOpenTabs(evaluateLiveScripts: false)
+        scheduleCloudSync()
         showBanner("已卸载扩展「\(ext.manifest.name)」")
     }
 
@@ -1376,6 +1433,91 @@ public final class ExtensionManager: ObservableObject {
                 completion(NSNull(), nil)
             }
         }
+    }
+
+    // MARK: - Cross-Device Sync (`extensions` scope)
+
+    /// Snapshot of this machine's extension choices for the `extensions` sync scope. Pending
+    /// records from other devices are included: pushing them back preserves the other client's
+    /// install instead of erasing it from the scope.
+    public func buildSyncPayload(nowMs: Int64 = ExtensionSyncPolicy.nowMs()) -> [String: Any] {
+        let records = (extensions + pendingExtensions).map {
+            ExtensionSyncPolicy.record(from: $0, nowMs: nowMs)
+        }
+        let payload = ExtensionSyncPayload(
+            extensions: records,
+            tombstones: syncTombstones,
+            updatedAtMs: max(nowMs, records.map(\.updatedAtMs).max() ?? 0)
+        )
+        return ExtensionSyncPolicy.encode(payload)
+    }
+
+    /// Merges the remote scope into this device, keeps records we cannot install as pending rows,
+    /// and returns the merged payload the caller should push back.
+    @discardableResult
+    public func applySyncPayload(
+        _ remotePayload: Any?,
+        nowMs: Int64 = ExtensionSyncPolicy.nowMs()
+    ) -> [String: Any] {
+        let local = ExtensionSyncPolicy.parse(buildSyncPayload(nowMs: nowMs), nowMs: nowMs)
+        let remote = ExtensionSyncPolicy.parse(remotePayload, nowMs: nowMs)
+        let merged = ExtensionSyncPolicy.merge(local: local, remote: remote, nowMs: nowMs)
+
+        var changed = false
+        var pending: [InstalledExtension] = []
+        for record in merged.extensions {
+            if let idx = extensions.firstIndex(where: { item in
+                item.id == record.id ||
+                    (!record.fingerprint.isEmpty &&
+                        ExtensionSyncPolicy.fingerprint(for: item) == record.fingerprint)
+            }) {
+                let currentMs = ExtensionSyncPolicy.millis(extensions[idx].updatedAt, fallback: 0)
+                guard record.updatedAtMs > currentMs else { continue }
+                extensions[idx].isEnabled = record.enabled
+                extensions[idx].isPinnedToToolbar = record.pinnedToToolbar
+                extensions[idx].allowInPrivateBrowsing = record.allowInPrivate
+                extensions[idx].hostAccessMode = record.hostAccess
+                extensions[idx].customAllowedHosts = record.allowedHosts
+                extensions[idx].blockedHosts = record.blockedHosts
+                extensions[idx].updatedAt = Date(timeIntervalSince1970: Double(record.updatedAtMs) / 1000)
+                changed = true
+            } else {
+                pending.append(ExtensionSyncPolicy.pendingItem(from: record))
+            }
+        }
+
+        if pending.map(\.id) != pendingExtensions.map(\.id) {
+            pendingExtensions = pending
+            changed = true
+        }
+
+        if syncTombstones != merged.tombstones {
+            syncTombstones = merged.tombstones
+            changed = true
+        }
+
+        if changed {
+            persistRegistry()
+            syncAllOpenTabs(evaluateLiveScripts: false)
+        }
+
+        return ExtensionSyncPolicy.encode(merged)
+    }
+
+    public func markSynced(version: Int) {
+        let next = max(0, version)
+        guard next != syncedVersion else { return }
+        syncedVersion = next
+        persistRegistry()
+    }
+
+    /// Uninstalling records a tombstone so another device stops re-adding the record.
+    private func recordSyncTombstone(id: String) {
+        let nowMs = ExtensionSyncPolicy.nowMs()
+        syncTombstones.removeAll { $0.id == id }
+        syncTombstones.append(ExtensionSyncTombstone(id: id, deletedAtMs: nowMs))
+        let cutoff = nowMs - ExtensionSyncPolicy.tombstoneRetentionMs
+        syncTombstones.removeAll { $0.deletedAtMs < cutoff }
     }
 
     private func showBanner(_ text: String) {

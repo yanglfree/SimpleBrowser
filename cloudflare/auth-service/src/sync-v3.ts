@@ -2,7 +2,7 @@ import { isUserProActive } from './pro-entitlement.ts';
 import { ensureAuthSyncV2Schema } from './schema.ts';
 import { type Env, type SyncRow, type UserRow, jsonResponse, sha256Hex } from './types.ts';
 
-const VALID_SCOPES = new Set(['bookmarks', 'settings', 'site_controls', 'articles_meta']);
+const VALID_SCOPES = new Set(['bookmarks', 'settings', 'site_controls', 'articles_meta', 'extensions']);
 const MAX_ARTICLE_BUNDLE_BYTES = 5 * 1024 * 1024;
 const MAX_DEVICE_TABS = 50;
 

@@ -1,0 +1,36 @@
+{
+  "extensions": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Dark Reader",
+      "version": "4.9.1",
+      "source": "unpacked",
+      "enabled": true,
+      "pinnedToToolbar": true,
+      "allowInPrivate": false,
+      "hostAccess": "on_all_sites",
+      "allowedHosts": [],
+      "blockedHosts": ["bank.example"],
+      "fingerprint": "6de57237a53d1341",
+      "installedAt": 1760000000000,
+      "updatedAt": 1760000100000
+    },
+    {
+      "id": "ext-dark-reader",
+      "name": "智能暗黑护眼",
+      "version": "1.3.0",
+      "source": "built_in",
+      "enabled": true,
+      "pinnedToToolbar": true,
+      "allowInPrivate": false,
+      "hostAccess": "on_all_sites",
+      "allowedHosts": [],
+      "blockedHosts": [],
+      "fingerprint": "ca53d39b4e63d961",
+      "installedAt": 1760000000000,
+      "updatedAt": 1760000000000
+    }
+  ],
+  "tombstones": [{ "id": "cccccccccccccccccccccccccccccccc", "deletedAt": 1760000200000 }],
+  "updatedAt": 1760000300000
+}

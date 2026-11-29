@@ -1,0 +1,51 @@
+{
+  "extensions": [
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "name": "dark reader",
+      "version": "4.9.1",
+      "source": "unpacked",
+      "enabled": false,
+      "pinnedToToolbar": false,
+      "allowInPrivate": true,
+      "hostAccess": "on_specific_sites",
+      "allowedHosts": ["example.com"],
+      "blockedHosts": [],
+      "fingerprint": "6de57237a53d1341",
+      "installedAt": 1760000000000,
+      "updatedAt": 1760000400000
+    },
+    {
+      "id": "ext-dark-reader",
+      "name": "智能暗黑护眼",
+      "version": "1.3.0",
+      "source": "built_in",
+      "enabled": true,
+      "pinnedToToolbar": true,
+      "allowInPrivate": false,
+      "hostAccess": "on_all_sites",
+      "allowedHosts": [],
+      "blockedHosts": [],
+      "fingerprint": "ca53d39b4e63d961",
+      "installedAt": 1760000000000,
+      "updatedAt": 1760000000000
+    },
+    {
+      "id": "dddddddddddddddddddddddddddddddd",
+      "name": "Only On Mac",
+      "version": "3.0.0",
+      "source": "packaged",
+      "enabled": true,
+      "pinnedToToolbar": true,
+      "allowInPrivate": false,
+      "hostAccess": "on_all_sites",
+      "allowedHosts": [],
+      "blockedHosts": [],
+      "fingerprint": "850e2d70c135c558",
+      "installedAt": 1760000050000,
+      "updatedAt": 1760000400000
+    }
+  ],
+  "tombstones": [{ "id": "cccccccccccccccccccccccccccccccc", "deletedAt": 1760000600000 }],
+  "updatedAt": 1765000000000
+}

@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs",
+    "test:e2e": "node test/worker-sync-e2e.mjs",
     "verify:worker": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy"
   },

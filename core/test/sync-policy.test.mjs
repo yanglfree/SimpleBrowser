@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   isMainlandChinaRegion,
   isGoogleSignInAvailable,
@@ -11,6 +14,8 @@ import {
   mergeSiteControls,
   sanitizeDeviceTabsSnapshot,
   mergeArticlesMeta,
+  mergeExtensionSync,
+  extensionFingerprint,
   TOMBSTONE_RETENTION_MS
 } from '../src/sync-policy.mjs';
 
@@ -215,4 +220,153 @@ test('mergeArticlesMeta merges reading position, highlights, notes, and tombston
   assert.equal(merged.articles[0].readingPosition, 0.8);
   assert.equal(merged.articles[0].highlights.length, 2);
   assert.equal(merged.articles[0].notes.length, 1);
+});
+
+test('extensionFingerprint is stable across casing/spacing and changes with version', () => {
+  const a = extensionFingerprint('Dark Reader', '4.9.1');
+  const b = extensionFingerprint('  dark   reader ', ' 4.9.1 ');
+  assert.equal(a, b);
+  assert.equal(a.length, 16);
+  assert.notEqual(a, extensionFingerprint('Dark Reader', '4.9.2'));
+  assert.match(a, /^[0-9a-f]{16}$/);
+});
+
+test('mergeExtensionSync unions devices, keeps the newest choices, and honours tombstones', () => {
+  const now = 1_765_000_000_000;
+  const macID = 'a'.repeat(32);
+  const winID = 'b'.repeat(32);
+
+  const merged = mergeExtensionSync(
+    {
+      extensions: [
+        {
+          id: macID,
+          name: 'Dark Reader',
+          version: '4.9.1',
+          source: 'unpacked',
+          enabled: true,
+          pinnedToToolbar: true,
+          allowInPrivate: false,
+          hostAccess: 'on_all_sites',
+          allowedHosts: [],
+          blockedHosts: [],
+          fingerprint: extensionFingerprint('Dark Reader', '4.9.1'),
+          installedAt: 1_760_000_000_000,
+          updatedAt: 1_760_000_100_000
+        },
+        {
+          id: 'c'.repeat(32),
+          name: 'Removed On Mac',
+          version: '1.0.0',
+          source: 'packaged',
+          installedAt: 1_760_000_000_000,
+          updatedAt: 1_760_000_050_000
+        }
+      ],
+      tombstones: [{ id: 'c'.repeat(32), deletedAt: 1_760_000_200_000 }]
+    },
+    {
+      extensions: [
+        {
+          id: winID,
+          name: 'dark reader',
+          version: '4.9.1',
+          source: 'Unpacked',
+          enabled: false,
+          hostAccess: 'on_specific_sites',
+          allowedHosts: ['Example.com', 'example.com', ' '],
+          fingerprint: extensionFingerprint('dark reader', '4.9.1'),
+          installedAt: 1_760_000_000_000,
+          updatedAt: 1_760_000_300_000
+        },
+        {
+          id: 'd'.repeat(32),
+          name: 'Stale',
+          version: '2.0.0',
+          source: 'user_script',
+          installedAt: 1_760_000_000_000,
+          updatedAt: 1_760_000_000_000
+        }
+      ],
+      tombstones: [{ id: 'd'.repeat(32), deletedAt: now - TOMBSTONE_RETENTION_MS - 1 }]
+    },
+    now
+  );
+
+  // Same extension under two path-seeded ids collapses to the newest record.
+  assert.equal(merged.extensions.length, 2);
+  assert.equal(merged.extensions[0].id, winID);
+  assert.equal(merged.extensions[0].enabled, false);
+  assert.equal(merged.extensions[0].hostAccess, 'on_specific_sites');
+  assert.deepEqual(merged.extensions[0].allowedHosts, ['example.com']);
+  assert.equal(merged.extensions.some((ext) => ext.id === macID), false);
+  // The tombstoned record never resurfaces; an expired tombstone no longer suppresses a record.
+  assert.equal(merged.extensions.some((ext) => ext.id === 'c'.repeat(32)), false);
+  assert.equal(merged.extensions.some((ext) => ext.id === 'd'.repeat(32)), true);
+  assert.deepEqual(merged.tombstones.map((tb) => tb.id), ['c'.repeat(32)]);
+  assert.equal(merged.updatedAt >= now, true);
+});
+
+test('mergeExtensionSync clamps unknown enums and keeps local on exact ties', () => {
+  const base = {
+    id: 'e'.repeat(32),
+    name: 'Reader',
+    version: '1.0.0',
+    source: 'warehouse',
+    hostAccess: 'sometimes',
+    installedAt: 1_760_000_000_000,
+    updatedAt: 1_760_000_100_000
+  };
+  const merged = mergeExtensionSync({ extensions: [base] }, { extensions: [base] }, 1_765_000_000_000);
+  assert.equal(merged.extensions.length, 1);
+  assert.equal(merged.extensions[0].source, 'unpacked');
+  assert.equal(merged.extensions[0].hostAccess, 'on_all_sites');
+  assert.equal(merged.extensions[0].enabled, true);
+  assert.equal(merged.extensions[0].fingerprint, extensionFingerprint('Reader', '1.0.0'));
+});
+
+/**
+ * Golden fixture shared with the Windows and macOS contract tests. If this fails, one client's
+ * merge would diverge and the same account would sync different extension state per machine.
+ */
+test('extension sync fixtures merge to the shared golden payload', async () => {
+  const fixtures = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..',
+    'spec',
+    'fixtures',
+    'extension-sync'
+  );
+  const load = async (name) => JSON.parse(await readFile(path.join(fixtures, name), 'utf8'));
+  const [local, remote, golden] = await Promise.all([
+    load('local.json'),
+    load('remote.json'),
+    load('merged.json')
+  ]);
+
+  const merged = mergeExtensionSync(local, remote, 1_765_000_000_000);
+  assert.deepEqual(merged, golden);
+});
+
+/**
+ * Generated case table (`core/test/tools/gen-extension-sync-cases.mjs`) covering overlapping ids,
+ * fingerprint collisions, equal timestamps, tombstone edges and host normalization. Windows and
+ * macOS assert the same table, so a merge divergence fails on every client.
+ */
+test('extension merge matches every generated cross-client case', async () => {
+  const casesPath = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..',
+    'spec',
+    'fixtures',
+    'extension-sync',
+    'cases.json'
+  );
+  const table = JSON.parse(await readFile(casesPath, 'utf8'));
+  assert.ok(Array.isArray(table.cases) && table.cases.length >= 20);
+
+  for (const entry of table.cases) {
+    const merged = mergeExtensionSync(entry.local, entry.remote, entry.now);
+    assert.deepEqual(merged, entry.merged, `case ${entry.name} diverged`);
+  }
 });

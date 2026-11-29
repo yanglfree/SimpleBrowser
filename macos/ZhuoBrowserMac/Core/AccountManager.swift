@@ -142,6 +142,7 @@ public final class AccountManager: ObservableObject {
     private var cachedAvatarUrl: String?
     private var cachedAvatarData: Data?
     private var settingsSyncTask: Task<Void, Never>?
+    private var extensionSyncTask: Task<Void, Never>?
     private var scopeVersions: [String: Int] = [:]
 
     @Published public private(set) var currentUser: UserProfile?
@@ -811,6 +812,25 @@ public final class AccountManager: ObservableObject {
         }
     }
 
+    /// Schedules a debounced cloud sync after an extension install/toggle/uninstall, so the
+    /// `extensions` scope follows the user without waiting for the next settings edit.
+    public func scheduleExtensionSync() {
+        guard isPersistenceEnabled, isLoggedIn else { return }
+
+        extensionSyncTask?.cancel()
+        extensionSyncTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            while self.isSyncing {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+            }
+
+            let targetSession = ProfileManager.shared.session(for: self.boundProfileID)
+            await self.syncWithCloud(session: targetSession)
+        }
+    }
+
     public func syncWithCloud(session: BrowserSession) async {
         guard isLoggedIn, let token = self.token else { return }
         guard session.profileID == boundProfileID || session.isDefaultProfile else {
@@ -830,11 +850,13 @@ public final class AccountManager: ObservableObject {
         var bookmarksBaseVersion = scopeVersions["bookmarks"] ?? 0
         var settingsBaseVersion = scopeVersions["settings"] ?? 0
         var siteControlsBaseVersion = scopeVersions["site_controls"] ?? 0
+        var extensionsBaseVersion = scopeVersions["extensions"] ?? 0
+        var remoteExtensionsPayload: Any?
 
         // 1. Pull v3 scopes & remote device tabs
         do {
             let encodedDevice = deviceId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? deviceId
-            let pullPath = "/api/sync/v3/pull?scopes=bookmarks,settings,site_controls,device_tabs&excludeDeviceId=\(encodedDevice)"
+            let pullPath = "/api/sync/v3/pull?scopes=bookmarks,settings,site_controls,extensions,device_tabs&excludeDeviceId=\(encodedDevice)"
             let (data, httpResp) = try await dataWithFallback { base in
                 guard let pullURL = URL(string: "\(base)\(pullPath)") else { return nil }
                 var pullReq = URLRequest(url: pullURL)
@@ -875,6 +897,10 @@ public final class AccountManager: ObservableObject {
                             return host
                         }
                     }
+                }
+                if let exScope = scopes["extensions"] as? [String: Any] {
+                    extensionsBaseVersion = (exScope["version"] as? NSNumber)?.intValue ?? 0
+                    remoteExtensionsPayload = exScope["payload"]
                 }
             }
 
@@ -944,6 +970,13 @@ public final class AccountManager: ObservableObject {
                 "updatedAt": nowMs
             ]
 
+            // Extension choices are browser-global (not per profile); the manager merges the
+            // remote scope, applies it locally and hands back the payload to push.
+            let extensionsPayload = ExtensionManager.shared.applySyncPayload(
+                remoteExtensionsPayload,
+                nowMs: nowMs
+            )
+
             let pushBody: [String: Any] = [
                 "deviceId": deviceId,
                 "deviceName": deviceName,
@@ -963,6 +996,11 @@ public final class AccountManager: ObservableObject {
                         "baseVersion": siteControlsBaseVersion,
                         "encryptionMode": "none",
                         "payload": siteControlsPayload
+                    ],
+                    "extensions": [
+                        "baseVersion": extensionsBaseVersion,
+                        "encryptionMode": "none",
+                        "payload": extensionsPayload
                     ]
                 ],
                 "deviceTabs": RegionAuthPolicy.sanitizeDeviceTabs(session.tabs)
@@ -997,6 +1035,9 @@ public final class AccountManager: ObservableObject {
                             scopeVersions[scope] = v
                         }
                     }
+                    if let extensionsVersion = scopeVersions["extensions"] {
+                        ExtensionManager.shared.markSynced(version: extensionsVersion)
+                    }
                 }
 
                 if httpResp.statusCode == 409,
@@ -1015,6 +1056,9 @@ public final class AccountManager: ObservableObject {
                             remoteSettings = conflict["currentPayload"] as? [String: Any]
                         } else if scope == "site_controls" {
                             siteControlsBaseVersion = currentVersion
+                        } else if scope == "extensions" {
+                            extensionsBaseVersion = currentVersion
+                            remoteExtensionsPayload = conflict["currentPayload"]
                         }
                     }
                     continue
