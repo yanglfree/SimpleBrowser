@@ -37,6 +37,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public Guid Id { get; } = Guid.NewGuid();
 
+    /// <summary>
+    /// Created because a page asked for a new window/tab. Used to close a tab that ended up as an
+    /// aborted download instead of a page, without touching tabs the user opened themselves.
+    /// </summary>
+    public bool OpenedFromLink { get; set; }
+
     public bool IsPrivate { get; }
 
     /// <summary>WebView2 cookie/cache partition. Fixed when the tab is created.</summary>

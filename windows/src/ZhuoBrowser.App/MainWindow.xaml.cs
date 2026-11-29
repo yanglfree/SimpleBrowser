@@ -184,6 +184,7 @@ public partial class MainWindow : Window
         _shell.PropertyChanged += OnShellPropertyChanged;
         _shell.Toast += (_, message) => ShowToast(message);
         _shell.PermissionPrompt += OnPermissionPrompt;
+        _shell.ConfirmDangerousDownload = OnConfirmDangerousDownload;
         _shell.LibraryChanged += OnLibraryChanged;
         _shell.ExtensionStateChanged += OnExtensionStateChanged;
         _shell.FullScreenElementChanged += OnFullScreenElementChanged;
@@ -3694,6 +3695,27 @@ public partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------ permission
+
+    /// <summary>
+    /// WebView2 only runs its own danger prompt for downloads it manages; this shell writes the
+    /// file itself, so executables and disk images get an explicit confirmation here.
+    /// </summary>
+    private bool OnConfirmDangerousDownload(DownloadRecord record)
+    {
+        if (_smoke)
+        {
+            return true;
+        }
+
+        var answer = MessageBox.Show(
+            this,
+            $"「{record.FileName}」是可能危害设备的文件类型。\n\n来源：{record.SourceUrl}\n\n仅在确认来源可信时继续。",
+            "确认下载",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+        return answer == MessageBoxResult.Yes;
+    }
 
     private void OnPermissionPrompt(object? sender, PermissionPromptEventArgs e)
     {

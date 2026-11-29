@@ -47,6 +47,9 @@ public sealed class BrowserShell : INotifyPropertyChanged
     private readonly HashSet<Guid> _pendingScroll = new();
     private readonly Dictionary<string, CoreWebView2Profile> _profiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _extensionsApplied = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Profile key for the shared InPrivate partition (WebView2 exposes no profile name).</summary>
+    private const string InPrivateProfileKey = "__inprivate__";
     private BrowserTab? _activeTab;
     private Panel? _contentHost;
     private Panel? _secondaryContentHost;
@@ -350,9 +353,14 @@ public sealed class BrowserShell : INotifyPropertyChanged
         return index;
     }
 
-    public async Task<BrowserTab> NewTabAsync(string? url = null, bool isPrivate = false, bool activate = true)
+    public async Task<BrowserTab> NewTabAsync(
+        string? url = null,
+        bool isPrivate = false,
+        bool activate = true,
+        bool openedFromLink = false)
     {
         var tab = AddTab(url, isPrivate: isPrivate);
+        tab.OpenedFromLink = openedFromLink;
         if (activate)
         {
             await ActivateTabAsync(tab).ConfigureAwait(true);
@@ -1510,9 +1518,14 @@ public sealed class BrowserShell : INotifyPropertyChanged
         }
     }
 
-    /// <summary>Registers every enabled extension in a WebView2 profile the first time it is used.</summary>
-    private async Task ApplyRegisteredExtensionsAsync(string profileKey, CoreWebView2Profile profile)
+    /// <summary>
+    /// Registers every enabled extension in a WebView2 profile the first time it is used. InPrivate
+    /// shares one WebView2 profile, and only extensions that opted into private browsing may load
+    /// there — otherwise a normal tab would poison the private partition by registering them.
+    /// </summary>
+    private async Task ApplyRegisteredExtensionsAsync(BrowserTab tab, CoreWebView2Profile profile)
     {
+        var profileKey = tab.IsPrivate ? InPrivateProfileKey : tab.ProfileName;
         _profiles[profileKey] = profile;
         if (!_extensionsApplied.Add(profileKey))
         {
@@ -1522,6 +1535,16 @@ public sealed class BrowserShell : INotifyPropertyChanged
         var changed = false;
         foreach (var record in Extensions.Entries.ToList())
         {
+            if (tab.IsPrivate && !record.AllowInPrivate)
+            {
+                continue;
+            }
+
+            if (!record.Enabled || record.IsPending)
+            {
+                continue;
+            }
+
             if (await AddToProfileAsync(record, profile).ConfigureAwait(true))
             {
                 changed = true;
@@ -2747,6 +2770,20 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
     public void RemoveDownload(DownloadRow row)
     {
+        // Dropping the row without cancelling would leave the transfer writing to a file the user
+        // just removed from the list.
+        if (row.Operation is { } active && row.CanCancel)
+        {
+            try
+            {
+                active.Cancel();
+            }
+            catch (Exception)
+            {
+                // The operation may already be finished; removing the record still works.
+            }
+        }
+
         DownloadsStore.Remove(row.Id);
         Downloads.Remove(row);
         DownloadsStore.Save();
@@ -2895,7 +2932,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
         if (tab.Core is { } core)
         {
             core.IsMuted = tab.IsMuted;
-            await ApplyRegisteredExtensionsAsync(tab.ProfileName, core.Profile).ConfigureAwait(true);
+            await ApplyRegisteredExtensionsAsync(tab, core.Profile).ConfigureAwait(true);
         }
 
         try
@@ -2939,7 +2976,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
         core.HistoryChanged += (_, _) => UpdateHistoryCapability(tab, core);
         core.DocumentTitleChanged += (_, _) => OnDocumentTitleChanged(tab, core);
         core.NewWindowRequested += (_, e) => OnNewWindowRequested(tab, e);
-        core.DownloadStarting += (_, e) => HandleDownloadStarting(e);
+        core.DownloadStarting += (_, e) => HandleDownloadStarting(tab, tab.IsPrivate, e);
         core.PermissionRequested += (_, e) => OnPermissionRequested(tab, e);
         core.ProcessFailed += (_, e) => OnProcessFailed(tab, e);
         core.FaviconChanged += (_, _) => _ = OnFaviconChangedAsync(tab, core);
@@ -3119,7 +3156,8 @@ public sealed class BrowserShell : INotifyPropertyChanged
             }
 
             // HTTPS-first fallback: the secure host refused, so retry the original HTTP address
-            // once. This is what makes the setting safe to leave on.
+            // once. This is what makes the setting safe to leave on — but only for a connection
+            // problem, never for a certificate failure (that would defeat the upgrade entirely).
             if (_httpsFallbacks.Remove(tab.Id, out var original))
             {
                 _httpsRetried.Add(tab.Id);
@@ -3370,7 +3408,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
         }
 
         e.Handled = true;
-        _ = NewTabAsync(uri, isPrivate: tab.IsPrivate, activate: true);
+        _ = NewTabAsync(uri, isPrivate: tab.IsPrivate, activate: true, openedFromLink: true);
     }
 
     private async Task OpenWebPopupAsync(
@@ -3391,7 +3429,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
             // stall while the parent is inside a script evaluation (the window.open caller).
             popup.Show();
             var core = await popup.InitializeAsync().ConfigureAwait(true);
-            ConfigurePopupCore(core);
+            ConfigurePopupCore(core, parent.IsPrivate);
             e.NewWindow = core;
             e.Handled = true;
             popup.Activate();
@@ -3409,7 +3447,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
     }
 
     /// <summary>Settings and request policy for a popup window, which has no tab counter.</summary>
-    public void ConfigurePopupCore(CoreWebView2 core)
+    public void ConfigurePopupCore(CoreWebView2 core, bool isPrivate)
     {
         core.Settings.AreDefaultContextMenusEnabled = true;
         core.Settings.IsStatusBarEnabled = false;
@@ -3426,7 +3464,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, args) => ApplyRequestPolicy(core, args, null);
-        core.DownloadStarting += (_, args) => HandleDownloadStarting(args);
+        core.DownloadStarting += (_, args) => HandleDownloadStarting(null, isPrivate, args);
         core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
     }
 
@@ -3444,7 +3482,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
         _ = ActivateTabAsync(tab);
     }
 
-    private void HandleDownloadStarting(CoreWebView2DownloadStartingEventArgs e)
+    private void HandleDownloadStarting(BrowserTab? origin, bool isPrivate, CoreWebView2DownloadStartingEventArgs e)
     {
         var operation = e.DownloadOperation;
         var name = DownloadPolicy.SanitizeFileName(
@@ -3461,9 +3499,6 @@ public sealed class BrowserShell : INotifyPropertyChanged
                                  Path.Combine(AppPaths.DownloadsFolder, candidate),
                                  StringComparison.OrdinalIgnoreCase))));
 
-        e.ResultFilePath = target;
-        e.Handled = true;
-
         var record = new DownloadRecord
         {
             SourceUrl = operation.Uri,
@@ -3473,9 +3508,31 @@ public sealed class BrowserShell : INotifyPropertyChanged
             TotalBytes = (long)(operation.TotalBytesToReceive ?? 0),
             ReceivedBytes = operation.BytesReceived,
         };
-        DownloadsStore.Add(record);
-        DownloadsStore.Save();
-        var row = new DownloadRow(record) { Operation = operation };
+
+        // A private-tab download must not be remembered once the window closes (README promises
+        // it); WebView2 has already announced the file, so cancelling would lose the user's click.
+        // The row stays in memory for the session and never reaches downloads.json.
+        if (!isPrivate && DownloadPolicy.IsPotentiallyDangerous(record.FileName))
+        {
+            var confirm = ConfirmDangerousDownload;
+            if (confirm is not null && !confirm(record))
+            {
+                e.Cancel = true;
+                e.Handled = true;
+                return;
+            }
+        }
+
+        e.ResultFilePath = target;
+        e.Handled = true;
+
+        if (!isPrivate)
+        {
+            DownloadsStore.Add(record);
+            DownloadsStore.Save();
+        }
+
+        var row = new DownloadRow(record) { Operation = operation, IsPrivate = isPrivate };
         Downloads.Insert(0, row);
         OnPropertyChanged(nameof(DownloadCount));
         OnPropertyChanged(nameof(ActiveDownloadCount));
@@ -3503,12 +3560,32 @@ public sealed class BrowserShell : INotifyPropertyChanged
             UpdateDownloadProgress(row, operation);
             row.Refresh();
             OnPropertyChanged(nameof(ActiveDownloadCount));
-            DownloadsStore.Save();
-            SaveDownloadsSoon();
+            if (!isPrivate)
+            {
+                DownloadsStore.Save();
+            }
         };
+
+        // A `target=_blank` link that turns out to be a download leaves an empty tab behind:
+        // nothing ever committed, so there is no page and no history to preserve.
+        if (origin is { OpenedFromLink: true, IsPinned: false } && origin.IsHome &&
+            string.IsNullOrWhiteSpace(origin.Title))
+        {
+            var transient = origin;
+            Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
+            {
+                if (Tabs.Contains(transient))
+                {
+                    _ = CloseTabAsync(transient);
+                }
+            }));
+        }
 
         Toast?.Invoke(this, "开始下载：" + record.FileName);
     }
+
+    /// <summary>Asked before a dangerous file type is written; returning false cancels the download.</summary>
+    public Func<DownloadRecord, bool>? ConfirmDangerousDownload { get; set; }
 
     private static void UpdateDownloadProgress(DownloadRow row, CoreWebView2DownloadOperation operation)
     {
@@ -3596,10 +3673,14 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
     private void PersistSession()
     {
+        var persistentTabs = Tabs.Where(tab => !tab.IsPrivate).ToList();
+        var activeIndex = _activeTab is not null && !_activeTab.IsPrivate
+            ? Math.Max(0, persistentTabs.IndexOf(_activeTab))
+            : 0;
         var snapshot = new SessionSnapshot
         {
             // Private tabs never reach disk, even though they live in the same tab collection.
-            Tabs = Tabs.Where(tab => !tab.IsPrivate).Select(tab => new TabSnapshot
+            Tabs = persistentTabs.Select(tab => new TabSnapshot
             {
                 Url = tab.Url,
                 Title = tab.Title,
@@ -3612,7 +3693,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
                 ProfileName = tab.ProfileName,
                 Pane = tab.PaneIndex,
             }).ToList(),
-            ActiveIndex = _activeTab is null ? 0 : Tabs.IndexOf(_activeTab),
+            ActiveIndex = activeIndex,
             SplitEnabled = SplitEnabled,
             ActivePane = _activePane,
             Window = WindowBounds,

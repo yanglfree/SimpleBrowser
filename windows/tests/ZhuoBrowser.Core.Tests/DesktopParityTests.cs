@@ -170,6 +170,17 @@ public class DownloadTests
     }
 
     [Fact]
+    public void Dangerous_file_types_are_flagged_for_confirmation()
+    {
+        Assert.True(DownloadPolicy.IsPotentiallyDangerous("setup.exe"));
+        Assert.True(DownloadPolicy.IsPotentiallyDangerous("REPORT.MSI"));
+        Assert.True(DownloadPolicy.IsPotentiallyDangerous("invoice.js"));
+        Assert.False(DownloadPolicy.IsPotentiallyDangerous("readme.pdf"));
+        Assert.False(DownloadPolicy.IsPotentiallyDangerous("photo.jpeg"));
+        Assert.False(DownloadPolicy.IsPotentiallyDangerous(null));
+    }
+
+    [Fact]
     public void Guess_and_format_helpers_are_sane()
     {
         Assert.Equal("report.pdf", DownloadPolicy.GuessFileName("https://example.com/files/report.pdf?token=1"));

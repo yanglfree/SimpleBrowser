@@ -151,6 +151,23 @@ public static class DownloadPolicy
         return "download-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
     }
 
+    /// <summary>Executable/script extensions that deserve an explicit confirmation before writing.</summary>
+    private static readonly HashSet<string> DangerousExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msi", ".msix", ".msixbundle", ".appx", ".appxbundle",
+        ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl", ".msc", ".reg", ".lnk",
+        ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".ps1", ".ps1xml",
+        ".jar", ".dll", ".sys", ".iso", ".img", ".vhd", ".vhdx", ".dmg", ".pkg",
+    };
+
+    /// <summary>
+    /// True when the file type can execute code or mount a disk image. WebView2's own SmartScreen
+    /// gate only runs for downloads it manages, and this shell writes the file itself, so the
+    /// shell has to ask before handing over one of these.
+    /// </summary>
+    public static bool IsPotentiallyDangerous(string? fileName) =>
+        DangerousExtensions.Contains(Path.GetExtension(fileName ?? string.Empty));
+
     /// <summary>
     /// Windows' reserved filename characters plus the control range. The set is fixed rather than
     /// <see cref="Path.GetInvalidFileNameChars"/> so the same name is produced and asserted on every

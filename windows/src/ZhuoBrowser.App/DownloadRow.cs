@@ -22,6 +22,12 @@ public sealed class DownloadRow : INotifyPropertyChanged
 
     public CoreWebView2DownloadOperation? Operation { get; set; }
 
+    /// <summary>
+    /// Started from a private tab: the row lives only for this session and is never written to
+    /// downloads.json (the download itself is still saved to the user's Downloads folder).
+    /// </summary>
+    public bool IsPrivate { get; init; }
+
     public string Id => Record.Id;
 
     public string Name => Record.FileName;
