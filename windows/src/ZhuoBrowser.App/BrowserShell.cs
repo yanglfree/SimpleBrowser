@@ -134,7 +134,8 @@ public sealed class BrowserShell : INotifyPropertyChanged
     public BrowserTab? PaneTab(int pane) =>
         pane is 0 or 1 ? _paneTabs[pane] : null;
 
-    public int TotalBlocked => Tabs.Sum(tab => tab.BlockedCount);
+    /// <summary>Requests blocked since launch across every tab (the toolbar tooltip).</summary>
+    public int TotalBlocked => Tabs.Sum(tab => tab.SessionBlockedCount);
 
     public bool IsDark => _isDark;
 
@@ -3013,31 +3014,65 @@ public sealed class BrowserShell : INotifyPropertyChanged
             return;
         }
 
-        // Never block the document itself: a blocked top-level navigation would show a blank tab
-        // instead of the page the user asked for.
-        if (e.ResourceContext == CoreWebView2WebResourceContext.Document)
-        {
-            return;
-        }
-
         var uri = e.Request.Uri;
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed))
         {
             return;
         }
 
-        if (Settings.IsHostAllowed(parsed.Host.ToLowerInvariant()) || !Rules.IsBlocked(parsed))
+        var resourceContext = e.ResourceContext;
+        var isDocument = resourceContext == CoreWebView2WebResourceContext.Document;
+        var pageHost = PageHostFor(tab, core);
+        var blocked = BlockingPolicy.ShouldBlock(
+            Settings.AdsBlockEnabled,
+            Rules.RuleCount,
+            isDocument,
+            FetchDestination(e),
+            pageHost.Length > 0 && Settings.IsHostAllowed(pageHost),
+            Rules.IsBlocked(parsed));
+        if (!blocked)
         {
             return;
         }
 
         e.Response = core.Environment.CreateWebResourceResponse(
-            new MemoryStream(Array.Empty<byte>()), 200, "OK", "Content-Type: text/plain");
+            new MemoryStream(Array.Empty<byte>()),
+            BlockingPolicy.BlockedStatusCode,
+            BlockingPolicy.BlockedReasonPhrase,
+            "Content-Type: " + BlockingPolicy.BlockedContentType);
 
         if (tab is not null)
         {
-            tab.BlockedCount++;
+            tab.RecordBlocked();
             OnPropertyChanged(nameof(TotalBlocked));
+        }
+    }
+
+    /// <summary>
+    /// The per-site allowlist is about the page the user is reading, so it is keyed on the tab's
+    /// top-level host. A popup has no tab, so its own document URL is the page.
+    /// </summary>
+    private static string PageHostFor(BrowserTab? tab, CoreWebView2 core)
+    {
+        if (tab is not null)
+        {
+            return tab.IsHome ? string.Empty : UrlPolicy.RawHost(tab.Url);
+        }
+
+        return UrlPolicy.RawHost(core.Source ?? string.Empty);
+    }
+
+    /// <summary><c>Sec-Fetch-Dest</c> separates a main-frame document from an ad iframe.</summary>
+    private static string FetchDestination(CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        try
+        {
+            return e.Request.Headers.GetHeader("Sec-Fetch-Dest");
+        }
+        catch (Exception)
+        {
+            // The header is absent on some internal requests; treat those as non-documents.
+            return string.Empty;
         }
     }
 
@@ -3064,6 +3099,9 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         tab.IsLoading = true;
         tab.IsCrashed = false;
+        // A new main-frame document gets its own per-page tallies; the session totals keep counting.
+        tab.BeginBlockedPage();
+        tab.CleanupCount = 0;
         OnPropertyChanged(nameof(ActiveHost));
         OnPropertyChanged(nameof(ActiveIsSecure));
     }
@@ -3107,7 +3145,9 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         try
         {
-            if (Settings.CosmeticCleanupEnabled && !string.IsNullOrEmpty(Scripts.ContentCleanupStandard))
+            if (Settings.CosmeticCleanupEnabled &&
+                !Settings.IsHostAllowed(UrlPolicy.RawHost(tab.Url)) &&
+                !string.IsNullOrEmpty(Scripts.ContentCleanupStandard))
             {
                 var raw = await core.ExecuteScriptAsync(Scripts.ContentCleanupStandard);
                 tab.CleanupCount = ScriptBundle.ReadCount(UnwrapScriptString(raw), "cookieBanners");

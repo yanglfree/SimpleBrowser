@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using ZhuoBrowser.Core.Blocking;
 using ZhuoBrowser.Core.Policy;
 
 namespace ZhuoBrowser.App;
@@ -28,7 +29,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private bool _isMuted;
     private bool _isStale;
     private int _paneIndex = -1;
-    private int _blockedCount;
+    private readonly BlockedTally _blocked = new();
     private int _cleanupCount;
     private double _zoom = SiteZoomPolicy.DefaultZoom;
     private double _scrollY;
@@ -172,10 +173,36 @@ public sealed class BrowserTab : INotifyPropertyChanged
         set => Set(ref _favicon, value, nameof(Favicon), nameof(Glyph));
     }
 
-    public int BlockedCount
+    /// <summary>Requests blocked on the page currently loaded in this tab.</summary>
+    public int BlockedCount => _blocked.PageCount;
+
+    /// <summary>Requests blocked in this tab since the app started (the toolbar tooltip).</summary>
+    public int SessionBlockedCount => _blocked.SessionCount;
+
+    public void RecordBlocked()
     {
-        get => _blockedCount;
-        set => Set(ref _blockedCount, value, nameof(BlockedCount), nameof(HasBlocked), nameof(ShieldTooltip));
+        _blocked.RecordBlock();
+        RaiseBlockedChanged();
+    }
+
+    /// <summary>A new top-level navigation owns a fresh per-page tally.</summary>
+    public void BeginBlockedPage()
+    {
+        if (_blocked.PageCount == 0)
+        {
+            return;
+        }
+
+        _blocked.BeginPage();
+        RaiseBlockedChanged();
+    }
+
+    private void RaiseBlockedChanged()
+    {
+        OnPropertyChanged(nameof(BlockedCount));
+        OnPropertyChanged(nameof(SessionBlockedCount));
+        OnPropertyChanged(nameof(HasBlocked));
+        OnPropertyChanged(nameof(ShieldTooltip));
     }
 
     public int CleanupCount

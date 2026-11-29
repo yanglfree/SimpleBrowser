@@ -85,3 +85,63 @@ public class NetworkBlockRulesTests
         Assert.Equal(0, rules.RuleCount);
     }
 }
+
+public class BlockingPolicyTests
+{
+    private static bool Block(
+        bool isDocument = false,
+        string? destination = null,
+        bool allowlisted = false,
+        bool matches = true,
+        bool enabled = true) =>
+        BlockingPolicy.ShouldBlock(enabled, 42, isDocument, destination, allowlisted, matches);
+
+    [Fact]
+    public void Main_frame_documents_are_never_blocked_but_ad_iframes_are()
+    {
+        Assert.False(Block(isDocument: true, destination: "document"));
+        Assert.False(Block(isDocument: true, destination: null));
+        Assert.True(Block(isDocument: true, destination: "iframe"));
+        Assert.True(Block(isDocument: true, destination: "fencedframe"));
+    }
+
+    [Fact]
+    public void The_allowlist_is_keyed_on_the_page_host()
+    {
+        Assert.False(Block(allowlisted: true));
+        Assert.True(Block(allowlisted: false));
+    }
+
+    [Fact]
+    public void Blocking_requires_rules_and_the_setting()
+    {
+        Assert.False(Block(enabled: false));
+        Assert.False(BlockingPolicy.ShouldBlock(true, 0, false, null, false, true));
+        Assert.False(Block(matches: false));
+    }
+
+    [Fact]
+    public void A_blocked_request_is_forbidden_not_a_successful_empty_body()
+    {
+        Assert.Equal(403, BlockingPolicy.BlockedStatusCode);
+        Assert.Equal("Forbidden", BlockingPolicy.BlockedReasonPhrase);
+    }
+
+    [Fact]
+    public void Per_page_tally_resets_without_losing_the_session_total()
+    {
+        var tally = new BlockedTally();
+        tally.RecordBlock();
+        tally.RecordBlock();
+        Assert.Equal(2, tally.PageCount);
+        Assert.Equal(2, tally.SessionCount);
+
+        tally.BeginPage();
+        Assert.Equal(0, tally.PageCount);
+        Assert.Equal(2, tally.SessionCount);
+
+        tally.RecordBlock();
+        Assert.Equal(1, tally.PageCount);
+        Assert.Equal(3, tally.SessionCount);
+    }
+}
