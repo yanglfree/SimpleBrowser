@@ -1,12 +1,16 @@
 <Window x:Class="ZhuoBrowser.App.BookmarkEditDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="编辑收藏" SizeToContent="WidthAndHeight" ResizeMode="NoResize"
+        Title="收藏" SizeToContent="WidthAndHeight" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="{DynamicResource Brush_surface_panel}" FontFamily="{StaticResource UiFont}">
     <StackPanel Width="400" Margin="24">
-        <TextBlock Text="编辑收藏" FontSize="16" FontWeight="SemiBold" />
-        <TextBlock x:Name="UrlText" Style="{StaticResource Meta}" TextTrimming="CharacterEllipsis" Margin="0,4,0,14" />
+        <TextBlock x:Name="HeaderText" Text="编辑收藏" FontSize="16" FontWeight="SemiBold" />
+
+        <TextBlock Text="网址" Style="{StaticResource Meta}" Margin="0,12,0,0" />
+        <TextBox x:Name="UrlBox" Style="{StaticResource PlainText}" FontSize="12.5" Padding="10,8"
+                 Background="{DynamicResource Brush_surface_subtle}" Margin="0,5,0,12"
+                 TextWrapping="NoWrap" />
 
         <TextBlock Text="名称" Style="{StaticResource Meta}" />
         <TextBox x:Name="TitleBox" Style="{StaticResource PlainText}" FontSize="13" Padding="10,8"

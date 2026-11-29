@@ -187,6 +187,9 @@ public sealed class BrowserShell : INotifyPropertyChanged
     public event EventHandler<PermissionPromptEventArgs>? PermissionPrompt;
 
     /// <summary>Raised after bookmarks/folders change so panels and the new-tab page can refresh.</summary>
+    /// <summary>Raised when the user asked to edit the active page's bookmark (star popover).</summary>
+    public event EventHandler<BrowserTab>? EditBookmarkRequested;
+
     public event EventHandler? LibraryChanged;
 
     /// <summary>Raised when split state, pane ownership or pane titles change.</summary>
@@ -1206,6 +1209,35 @@ public sealed class BrowserShell : INotifyPropertyChanged
         Toast?.Invoke(this, added ? "已加入收藏" : "已移除收藏");
         return added;
     }
+
+    /// <summary>
+    /// Saves a URL the user typed instead of the active page (start-page "添加收藏", imported
+    /// lists). Returns null when the URL is already saved or empty.
+    /// </summary>
+    public Bookmark? AddManualBookmark(string url, string? title, string folderId = "", bool favorite = false)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        var label = string.IsNullOrWhiteSpace(title) ? UrlPolicy.DisplayHost(url) : title!;
+        var bookmark = Bookmarks.Add(url, label, folderId, favorite);
+        if (bookmark is null)
+        {
+            Toast?.Invoke(this, "该网址已在收藏中");
+            return null;
+        }
+
+        Bookmarks.Save();
+        RebuildFolderList();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        Toast?.Invoke(this, "已加入收藏");
+        return bookmark;
+    }
+
+    /// <summary>Lets a hosted page raise the same transient message the shell shows.</summary>
+    public void ToastMessage(string message) => Toast?.Invoke(this, message);
 
     public void AddBookmark(BrowserTab tab, string? title = null, string folderId = "", bool favorite = false)
     {
@@ -2505,10 +2537,11 @@ public sealed class BrowserShell : INotifyPropertyChanged
         SaveSettings();
     }
 
-    public void SetWallpaper(WallpaperMode mode, string path, string? bingDate = null)
+    public void SetWallpaper(WallpaperMode mode, string path, string? bingDate = null, bool pinned = false)
     {
         Settings.WallpaperMode = mode;
         Settings.WallpaperPath = path ?? string.Empty;
+        Settings.BingWallpaperPinned = mode == WallpaperMode.Bing && pinned;
         if (bingDate is not null)
         {
             Settings.BingWallpaperDate = bingDate;
@@ -2519,7 +2552,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
     }
 
     /// <summary>Stores the downloaded archive metadata and makes it the active start-page image.</summary>
-    public void ApplyBingWallpaper(BingWallpaper wallpaper, string filePath)
+    public void ApplyBingWallpaper(BingWallpaper wallpaper, string filePath, bool pinned = false)
     {
         var record = BingWallpapers.AddOrReplace(new BingWallpaperRecord
         {
@@ -2531,7 +2564,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
             DownloadedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         });
         BingWallpapers.Save();
-        SetWallpaper(WallpaperMode.Bing, record.FilePath, record.Date);
+        SetWallpaper(WallpaperMode.Bing, record.FilePath, record.Date, pinned);
         Toast?.Invoke(this, "已应用必应壁纸：" + BingWallpaperPolicy.DisplayDate(record.Date));
     }
 
@@ -3419,7 +3452,21 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
                 break;
             case PageCommand.AddToFavorites:
+                if (tab.IsHome)
+                {
+                    Toast?.Invoke(this, "请先打开网页");
+                    break;
+                }
+
+                // The context-menu entry used to only announce a library change, so "收藏此页"
+                // did nothing at all. Save the page, then let the window open its star popover.
+                if (!Bookmarks.Contains(tab.Url))
+                {
+                    AddBookmark(tab);
+                }
+
                 LibraryChanged?.Invoke(this, EventArgs.Empty);
+                EditBookmarkRequested?.Invoke(this, tab);
                 break;
             case PageCommand.SaveToReading:
                 _ = CaptureReadingAsync(tab);

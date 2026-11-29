@@ -122,6 +122,12 @@ public sealed class BrowserSettings
     /// <summary>Selected Bing archive date (yyyyMMdd) when <see cref="WallpaperMode.Bing"/> is active.</summary>
     public string BingWallpaperDate { get; set; } = string.Empty;
 
+    /// <summary>
+    /// True when the user picked a specific archive date. Startup must not roll such a choice
+    /// forward to "today" — that is what made a deliberately pinned Bing date flip every launch.
+    /// </summary>
+    public bool BingWallpaperPinned { get; set; }
+
     /// <summary>Display names for WebView2 profiles; each keeps its own cookies/cache/login state.</summary>
     public List<string> Profiles { get; set; } = new() { ProfilePolicy.DefaultName };
 

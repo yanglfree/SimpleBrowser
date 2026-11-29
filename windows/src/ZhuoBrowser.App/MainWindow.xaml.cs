@@ -186,6 +186,7 @@ public partial class MainWindow : Window
         _shell.PermissionPrompt += OnPermissionPrompt;
         _shell.ConfirmDangerousDownload = OnConfirmDangerousDownload;
         _shell.LibraryChanged += OnLibraryChanged;
+        _shell.EditBookmarkRequested += OnEditBookmarkRequested;
         _shell.ExtensionStateChanged += OnExtensionStateChanged;
         _shell.FullScreenElementChanged += OnFullScreenElementChanged;
 
@@ -218,15 +219,23 @@ public partial class MainWindow : Window
 
         if (!_smoke && _shell.Settings.WallpaperMode == WallpaperMode.Bing)
         {
-            // "Daily" means today's image: refresh when the cache is missing or a day has rolled
-            // over since it was applied (Bing's own rollover can lag a few hours; the apply step
-            // below is a no-op while the feed still lists the date we already show).
-            var stale = !File.Exists(_shell.Settings.WallpaperPath) ||
-                        !string.Equals(
-                            _shell.Settings.BingWallpaperDate,
-                            BingWallpaperPolicy.TodayKey(),
-                            StringComparison.Ordinal);
-            if (stale)
+            // A pinned archive date is a deliberate choice and stays put; only the "daily" mode
+            // follows the calendar. A missing local file always needs a fetch.
+            var pinned = _shell.Settings.BingWallpaperPinned &&
+                         !string.IsNullOrEmpty(_shell.Settings.BingWallpaperDate);
+            var missingFile = !File.Exists(_shell.Settings.WallpaperPath);
+            if (pinned)
+            {
+                if (missingFile)
+                {
+                    _ = RefreshBingAsync(applyLatest: false);
+                }
+            }
+            else if (missingFile ||
+                     !string.Equals(
+                         _shell.Settings.BingWallpaperDate,
+                         BingWallpaperPolicy.TodayKey(),
+                         StringComparison.Ordinal))
             {
                 _ = RefreshBingAsync(applyLatest: true);
             }
@@ -1949,7 +1958,10 @@ public partial class MainWindow : Window
         if (mode == WallpaperMode.Bing)
         {
             var existing = _shell.BingWallpapers.Find(_shell.Settings.BingWallpaperDate);
-            _shell.SetWallpaper(WallpaperMode.Bing, existing?.FilePath ?? string.Empty);
+            _shell.SetWallpaper(
+                WallpaperMode.Bing,
+                existing?.FilePath ?? string.Empty,
+                pinned: existing is not null && _shell.Settings.BingWallpaperPinned);
             UpdateWallpaperControls();
             _ = RefreshBingAsync(applyLatest: existing is null || !File.Exists(existing.FilePath));
             return;
@@ -1965,7 +1977,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            _shell.SetWallpaper(WallpaperMode.Custom, path);
+            _shell.SetWallpaper(WallpaperMode.Custom, StoreCustomWallpaper(path));
         }
         else
         {
@@ -2011,7 +2023,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            _shell.SetWallpaper(WallpaperMode.Custom, path);
+            _shell.SetWallpaper(WallpaperMode.Custom, StoreCustomWallpaper(path));
         }
         else if (mode == WallpaperMode.Bing)
         {
@@ -2170,7 +2182,8 @@ public partial class MainWindow : Window
                     Copyright = row.Record.Copyright,
                     ImageUrl = row.Record.ImageUrl,
                 },
-                row.Record.FilePath);
+                row.Record.FilePath,
+                pinned: true);
             UpdateWallpaperControls();
             _homeDirty = true;
             HomePage.RefreshChrome();
@@ -2208,6 +2221,49 @@ public partial class MainWindow : Window
         _homeDirty = true;
         HomePage.RefreshChrome();
         HomePage2.RefreshChrome();
+    }
+
+    /// <summary>
+    /// Copies a user-chosen image into the state folder and caps its long edge. Storing the raw
+    /// external path broke as soon as the file moved or lived on a removable/network drive.
+    /// </summary>
+    private static string StoreCustomWallpaper(string source)
+    {
+        try
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.UriSource = new Uri(source);
+            image.DecodePixelWidth = 2560;
+            image.EndInit();
+            image.Freeze();
+
+            var folder = AppPaths.WallpaperCacheFolder;
+            var stamp = Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(source))))[..12];
+            var target = Path.Combine(folder, "custom-" + stamp + ".jpg");
+
+            foreach (var stale in Directory.EnumerateFiles(folder, "custom-*.jpg"))
+            {
+                if (!stale.Equals(target, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(stale);
+                }
+            }
+
+            var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using var stream = File.Create(target);
+            encoder.Save(stream);
+            return target;
+        }
+        catch (Exception)
+        {
+            // An unreadable image keeps working through the original path the way it used to.
+            return source;
+        }
     }
 
     private bool ChooseWallpaperFile(out string path)
@@ -3715,6 +3771,13 @@ public partial class MainWindow : Window
             MessageBoxImage.Warning,
             MessageBoxResult.No);
         return answer == MessageBoxResult.Yes;
+    }
+
+    /// <summary>Opens the star popover for a page the WebView2 context menu asked to bookmark.</summary>
+    private void OnEditBookmarkRequested(object? sender, BrowserTab tab)
+    {
+        PopulateStar(tab);
+        OpenFlyout(StarPopup);
     }
 
     private void OnPermissionPrompt(object? sender, PermissionPromptEventArgs e)

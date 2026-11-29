@@ -99,7 +99,19 @@ public partial class StartPage : UserControl
 
         if (!HasWallpaperImage)
         {
-            AddAccentWash();
+            if (settings.WallpaperMode == WallpaperMode.None)
+            {
+                // "无背景（纯色）" used to fall through to the accent wash, so the option never
+                // produced the plain paper colour it promises.
+                BackgroundLayer.Children.Add(new Border
+                {
+                    Background = ThemeBrush("Brush_page_background"),
+                });
+            }
+            else
+            {
+                AddAccentWash();
+            }
         }
 
         BackgroundScrim.Background = HasWallpaperImage
@@ -318,14 +330,10 @@ public partial class StartPage : UserControl
                 _quickSiteTiles++;
             }
 
-            if (_quickSiteTiles < QuickSitePolicy.MaxSlots &&
-                FavoritesPanel.Children.Count < MaxTiles)
-            {
-                FavoritesPanel.Children.Add(BuildAddQuickSiteTile());
-            }
-
             if (FavoritesPanel.Children.Count == 0)
             {
+                // Nothing pinned and no quick sites yet: fall back to the most visited pages so a
+                // brand-new install is not an empty grid.
                 foreach (var site in _shell.History.TopSites(10))
                 {
                     if (FavoritesPanel.Children.Count >= MaxTiles)
@@ -341,6 +349,14 @@ public partial class StartPage : UserControl
                             : site.Title,
                     }));
                 }
+            }
+
+            // The "add" tile is always the last slot; adding it before the history fallback made
+            // that fallback (and the empty-state hint) unreachable.
+            if (_quickSiteTiles < QuickSitePolicy.MaxSlots &&
+                FavoritesPanel.Children.Count < MaxTiles)
+            {
+                FavoritesPanel.Children.Add(BuildAddQuickSiteTile());
             }
         }
 
@@ -629,14 +645,41 @@ public partial class StartPage : UserControl
 
     private void OnAddBookmarkClick(object sender, RoutedEventArgs e)
     {
-        if (_shell?.ActiveTab is { IsHome: false } tab)
+        if (_shell is null)
+        {
+            return;
+        }
+
+        // The start page only renders for a home tab, so there is no page URL to save. Opening the
+        // manager used to be the whole behaviour, which made "+ 添加书签" unable to add anything.
+        if (_shell.ActiveTab is { IsHome: false } tab)
         {
             _shell.AddBookmark(tab, favorite: true);
             RefreshChrome();
             return;
         }
 
-        OpenManager(string.Empty);
+        var owner = Window.GetWindow(this);
+        if (owner is null)
+        {
+            return;
+        }
+
+        var dialog = new BookmarkEditDialog(_shell.Bookmarks.Folders) { Owner = owner };
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        var url = UrlPolicy.NormalizeUrlInput(dialog.Url);
+        if (url.Length == 0)
+        {
+            _shell.ToastMessage("请输入有效网址");
+            return;
+        }
+
+        _shell.AddManualBookmark(url, dialog.BookmarkTitle, dialog.FolderId, dialog.IsFavorite);
+        RefreshChrome();
     }
 
     private void OnNewFolderClick(object sender, RoutedEventArgs e)
