@@ -37,7 +37,7 @@ public class UrlPolicyTests
 
     [Theory]
     [InlineData("hello world", SearchEngine.Bing, "https://www.bing.com/search?q=hello%20world")]
-    [InlineData("b 天气", SearchEngine.Bing, "https://m.baidu.com/s?word=%E5%A4%A9%E6%B0%94")]
+    [InlineData("b 天气", SearchEngine.Bing, "https://www.baidu.com/s?wd=%E5%A4%A9%E6%B0%94")]
     [InlineData("g rust async", SearchEngine.Bing, "https://www.google.com/search?q=rust%20async")]
     [InlineData("ddg privacy", SearchEngine.Bing, "https://duckduckgo.com/?q=privacy")]
     [InlineData("单字", SearchEngine.DuckDuckGo, "https://duckduckgo.com/?q=%E5%8D%95%E5%AD%97")]

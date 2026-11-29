@@ -22,7 +22,7 @@ public static class UrlPolicy
     private static readonly string[] SearchEndpoints =
     {
         "https://www.bing.com/search?q=",
-        "https://m.baidu.com/s?word=",
+        "https://www.baidu.com/s?wd=",
         "https://www.google.com/search?q=",
         "https://duckduckgo.com/?q=",
     };
