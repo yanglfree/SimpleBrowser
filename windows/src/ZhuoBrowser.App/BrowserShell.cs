@@ -3603,18 +3603,39 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
     private void OnNewWindowRequested(BrowserTab tab, CoreWebView2NewWindowRequestedEventArgs e)
     {
-        var uri = e.Uri;
-        if (string.IsNullOrWhiteSpace(uri))
+        var uri = e.Uri ?? string.Empty;
+        var features = e.WindowFeatures;
+
+        // window.open() with no URL is how pages create a window and navigate it afterwards
+        // (payment forms, OAuth bridges). Returning null made that call fail; hand the page a real
+        // popup and let it navigate however it likes.
+        if (OAuthPolicy.IsBlankTarget(uri))
         {
-            e.Handled = true;
+            _ = OpenWebPopupAsync(tab, e, uri, features, isBlankTarget: true);
             return;
         }
 
-        // A window.open with size/position features is a real popup (OAuth, share, payment).
-        // A plain target=_blank is a tab, which is what desktop browsers do.
-        if (e.WindowFeatures is { } features && (features.HasSize || features.HasPosition))
+        if (OAuthPolicy.ShouldHandOffToSystem(uri))
         {
-            _ = OpenWebPopupAsync(tab, e, uri, features);
+            e.Handled = true;
+            LaunchExternalScheme(uri);
+            return;
+        }
+
+        // A window.open with geometry, a chrome hint or an authentication destination is a real
+        // popup (OAuth, payment, share); a plain target=_blank is a tab, which is what desktop
+        // browsers do. Authentication URLs without explicit dimensions used to become tabs, which
+        // broke every sign-in that posts its result back to window.opener.
+        var wantsPopup = OAuthPolicy.ShouldOpenAsPopup(
+            features?.HasSize == true,
+            features?.HasPosition == true,
+            features?.ShouldDisplayMenuBar == false,
+            features?.ShouldDisplayToolbar == false,
+            features?.ShouldDisplayStatus == false,
+            uri);
+        if (wantsPopup)
+        {
+            _ = OpenWebPopupAsync(tab, e, uri, features, isBlankTarget: false);
             return;
         }
 
@@ -3622,11 +3643,24 @@ public sealed class BrowserShell : INotifyPropertyChanged
         _ = NewTabAsync(uri, isPrivate: tab.IsPrivate, activate: true, openedFromLink: true);
     }
 
+    private static void LaunchExternalScheme(string uri)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = uri, UseShellExecute = true });
+        }
+        catch (Exception)
+        {
+            // No handler registered for mailto:/tel:/… — nothing else this shell can do.
+        }
+    }
+
     private async Task OpenWebPopupAsync(
         BrowserTab parent,
         CoreWebView2NewWindowRequestedEventArgs e,
         string uri,
-        CoreWebView2WindowFeatures features)
+        CoreWebView2WindowFeatures? features,
+        bool isBlankTarget)
     {
         var deferral = e.GetDeferral();
         try
@@ -3636,6 +3670,7 @@ public sealed class BrowserShell : INotifyPropertyChanged
             {
                 Owner = Application.Current.MainWindow,
             };
+            popup.PopupRequested = nested => OpenNestedPopupAsync(popup, nested);
             // Show before EnsureCoreWebView2Async: a WebView2 created for a never-shown HWND can
             // stall while the parent is inside a script evaluation (the window.open caller).
             popup.Show();
@@ -3644,12 +3679,60 @@ public sealed class BrowserShell : INotifyPropertyChanged
             e.NewWindow = core;
             e.Handled = true;
             popup.Activate();
+
+            if (!isBlankTarget && uri.Length > 0)
+            {
+                // The core is only handed over after the controller exists; navigating here keeps
+                // the popup's own history (the page's later window.location calls append to it).
+                core.Navigate(uri);
+            }
         }
         catch (Exception)
         {
             // Falling back to a tab keeps the link usable when the popup cannot be hosted.
             e.Handled = true;
-            _ = NewTabAsync(uri, isPrivate: parent.IsPrivate, activate: true);
+            _ = NewTabAsync(
+                uri.Length > 0 ? uri : UrlPolicy.HomeUrl,
+                isPrivate: parent.IsPrivate,
+                activate: true);
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    /// <summary>
+    /// Opens a popup requested by another popup. OAuth flows routinely open a second window (the
+    /// account chooser, then the consent page), so collapsing those into the first window lost the
+    /// opener relationship the flow depends on.
+    /// </summary>
+    private async Task OpenNestedPopupAsync(WebPopupWindow owner, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        var deferral = e.GetDeferral();
+        try
+        {
+            var uri = e.Uri ?? string.Empty;
+            var environment = await GetEnvironmentAsync().ConfigureAwait(true);
+            var popup = new WebPopupWindow(environment, owner.IsPrivate, e.WindowFeatures, owner.ProfileName)
+            {
+                Owner = owner,
+            };
+            popup.PopupRequested = nested => OpenNestedPopupAsync(popup, nested);
+            popup.Show();
+            var core = await popup.InitializeAsync().ConfigureAwait(true);
+            ConfigurePopupCore(core, owner.IsPrivate);
+            e.NewWindow = core;
+            e.Handled = true;
+            popup.Activate();
+            if (!OAuthPolicy.IsBlankTarget(uri))
+            {
+                core.Navigate(uri);
+            }
+        }
+        catch (Exception)
+        {
+            e.Handled = true;
         }
         finally
         {
@@ -3676,7 +3759,9 @@ public sealed class BrowserShell : INotifyPropertyChanged
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, args) => ApplyRequestPolicy(core, args, null);
         core.DownloadStarting += (_, args) => HandleDownloadStarting(null, isPrivate, args);
-        core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
+        // A popup is a first-class browsing context: camera/mic/location prompts must reach the
+        // same per-site decision store as a tab, otherwise every sign-in/share flow is denied.
+        core.PermissionRequested += (_, args) => OnPopupPermissionRequested(isPrivate, args);
     }
 
     private void OnProcessFailed(BrowserTab tab, CoreWebView2ProcessFailedEventArgs e)
@@ -3855,6 +3940,68 @@ public sealed class BrowserShell : INotifyPropertyChanged
         row.Record.TotalBytes = Math.Max(row.Record.TotalBytes, (long)(operation.TotalBytesToReceive ?? 0));
         row.Record.ReceivedBytes = Math.Max(0, operation.BytesReceived);
         row.Refresh();
+    }
+
+    /// <summary>Same decisions as a tab, but without tab-local "remember" bookkeeping for private.</summary>
+    private void OnPopupPermissionRequested(bool isPrivate, CoreWebView2PermissionRequestedEventArgs e)
+    {
+        var origin = SitePermissionPolicy.OriginFromUrl(e.Uri);
+        var kind = e.PermissionKind switch
+        {
+            CoreWebView2PermissionKind.Camera => SitePermissionKind.Camera,
+            CoreWebView2PermissionKind.Microphone => SitePermissionKind.Microphone,
+            CoreWebView2PermissionKind.Geolocation => SitePermissionKind.Location,
+            CoreWebView2PermissionKind.Notifications => SitePermissionKind.Notifications,
+            CoreWebView2PermissionKind.ClipboardRead => SitePermissionKind.Clipboard,
+            _ => (SitePermissionKind?)null,
+        };
+
+        if (kind is null)
+        {
+            e.State = CoreWebView2PermissionState.Deny;
+            return;
+        }
+
+        if (!isPrivate && Settings.PermissionFor(origin, kind.Value) is { } remembered)
+        {
+            e.State = remembered ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            return;
+        }
+
+        var handler = PermissionPrompt;
+        if (handler is null)
+        {
+            e.State = CoreWebView2PermissionState.Deny;
+            return;
+        }
+
+        var deferral = e.GetDeferral();
+        try
+        {
+            var args = new PermissionPromptEventArgs
+            {
+                Origin = origin,
+                Kind = kind.Value,
+                IsPrivate = isPrivate,
+            };
+            args.Answer = (allowed, remember) =>
+            {
+                e.State = allowed ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+                if (remember && !isPrivate)
+                {
+                    Settings.RememberPermission(origin, kind.Value, allowed);
+                    SaveSettings();
+                }
+
+                deferral.Complete();
+            };
+            handler.Invoke(this, args);
+        }
+        catch (Exception)
+        {
+            e.State = CoreWebView2PermissionState.Deny;
+            deferral.Complete();
+        }
     }
 
     private void OnPermissionRequested(BrowserTab tab, CoreWebView2PermissionRequestedEventArgs e)

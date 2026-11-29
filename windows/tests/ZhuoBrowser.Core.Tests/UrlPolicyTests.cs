@@ -113,3 +113,55 @@ public class InternalRouteTests
         Assert.StartsWith("file://", InternalRoutePolicy.FromArgument(file)!);
     }
 }
+
+public class OAuthPopupTests
+{
+    [Theory]
+    [InlineData("https://accounts.google.com/o/oauth2/v2/auth?client_id=x&response_type=code")]
+    [InlineData("https://appleid.apple.com/auth/authorize")]
+    [InlineData("https://login.microsoftonline.com/common/oauth2/v2.0/authorize")]
+    [InlineData("https://github.com/login/oauth/authorize?client_id=x")]
+    [InlineData("https://auth.example.com/oauth/authorize")]
+    [InlineData("https://accounts.example.com/oauth2/token")]
+    [InlineData("https://example.com/callback?response_type=code&client_id=x")]
+    [InlineData("https://example.com/connect?display=popup")]
+    public void Authentication_destinations_are_recognised(string url) =>
+        Assert.True(OAuthPolicy.IsOAuthOrLoginUrl(url));
+
+    [Theory]
+    [InlineData("https://example.com/article")]
+    [InlineData("https://example.com/search?q=oauth")]
+    [InlineData("about:blank")]
+    [InlineData("not a url")]
+    public void Ordinary_pages_are_not_treated_as_login(string url) =>
+        Assert.False(OAuthPolicy.IsOAuthOrLoginUrl(url));
+
+    [Fact]
+    public void A_popup_is_opened_for_geometry_chrome_hints_or_login()
+    {
+        Assert.True(OAuthPolicy.ShouldOpenAsPopup(true, false, true, true, true, "https://example.com"));
+        Assert.True(OAuthPolicy.ShouldOpenAsPopup(false, false, true, true, true, "https://example.com"));
+        Assert.True(OAuthPolicy.ShouldOpenAsPopup(
+            false, false, true, true, true, "https://accounts.google.com/o/oauth2/auth"));
+        Assert.False(OAuthPolicy.ShouldOpenAsPopup(false, false, false, false, false, "https://example.com/post"));
+    }
+
+    [Fact]
+    public void Blank_targets_are_recognised()
+    {
+        Assert.True(OAuthPolicy.IsBlankTarget(""));
+        Assert.True(OAuthPolicy.IsBlankTarget(null));
+        Assert.True(OAuthPolicy.IsBlankTarget("about:blank"));
+        Assert.False(OAuthPolicy.IsBlankTarget("https://example.com"));
+    }
+
+    [Fact]
+    public void Non_web_schemes_are_handed_to_the_system()
+    {
+        Assert.True(OAuthPolicy.ShouldHandOffToSystem("mailto:a@b.test"));
+        Assert.True(OAuthPolicy.ShouldHandOffToSystem("ms-settings:defaultapps"));
+        Assert.False(OAuthPolicy.ShouldHandOffToSystem("https://example.com"));
+        Assert.False(OAuthPolicy.ShouldHandOffToSystem("zhuo://settings"));
+        Assert.False(OAuthPolicy.ShouldHandOffToSystem("about:blank"));
+    }
+}

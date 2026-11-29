@@ -16,6 +16,7 @@ public sealed class WebPopupWindow : Window
     private readonly CoreWebView2Environment _environment;
     private readonly bool _inPrivate;
     private readonly string _profileName;
+    private readonly CoreWebView2WindowFeatures? _features;
 
     public WebPopupWindow(
         CoreWebView2Environment environment,
@@ -26,6 +27,7 @@ public sealed class WebPopupWindow : Window
         _environment = environment;
         _inPrivate = inPrivate;
         _profileName = profileName;
+        _features = features;
 
         var width = features is { HasSize: true } ? (int)features.Width : 520;
         var height = features is { HasSize: true } ? (int)features.Height : 720;
@@ -35,7 +37,25 @@ public sealed class WebPopupWindow : Window
         MinHeight = 240;
         Title = "卓阅浏览器";
         ShowInTaskbar = false;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        // window.open(..., 'left=…,top=…') positions real popups (payment sheets, OAuth windows);
+        // ignoring it put every popup in the middle of the owner window.
+        if (features is { HasPosition: true })
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            var left = (int)features.Left;
+            var top = (int)features.Top;
+            Left = Math.Clamp(left, SystemParameters.VirtualScreenLeft, Math.Max(
+                SystemParameters.VirtualScreenLeft,
+                SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - Width));
+            Top = Math.Clamp(top, SystemParameters.VirtualScreenTop, Math.Max(
+                SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - Height));
+        }
+        else
+        {
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+
         Background = (Brush)Application.Current.Resources["Brush_page_background"];
 
         _view = new WebView2
@@ -47,6 +67,16 @@ public sealed class WebPopupWindow : Window
     }
 
     public CoreWebView2? Core => _view.CoreWebView2;
+
+    public bool IsPrivate => _inPrivate;
+
+    public string ProfileName => _profileName;
+
+    /// <summary>
+    /// Handles a popup that asks for another popup. The owner supplies this so a nested OAuth or
+    /// payment window keeps its opener instead of being collapsed into this one.
+    /// </summary>
+    public Func<CoreWebView2NewWindowRequestedEventArgs, Task>? PopupRequested { get; set; }
 
     /// <summary>Must be called before <see cref="Window.Show"/> so the caller can hand the core to
     /// WebView2's <c>NewWindowRequested.NewWindow</c>.</summary>
@@ -88,10 +118,16 @@ public sealed class WebPopupWindow : Window
             Title = string.IsNullOrWhiteSpace(title) ? "卓阅浏览器" : title.Trim() + " — 卓阅浏览器";
         };
 
-        // A popup that tries to open another popup navigates itself instead of escaping into a
-        // window this shell cannot manage. OAuth flows that need window.opener keep it.
         core.NewWindowRequested += (_, e) =>
         {
+            if (PopupRequested is { } handler)
+            {
+                e.Handled = true;
+                _ = handler(e);
+                return;
+            }
+
+            // No owner to hand it to (should not happen): keep the link usable in this window.
             e.Handled = true;
             if (!string.IsNullOrWhiteSpace(e.Uri))
             {
