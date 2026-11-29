@@ -2429,6 +2429,17 @@ public sealed class BrowserShell : INotifyPropertyChanged
             return false;
         }
 
+        // Switch the active profile before closing anything: closing the last tab creates a
+        // replacement tab, and that tab must not be born into the profile being deleted.
+        Settings.Profiles.Remove(match);
+        Settings.ActiveProfile = ProfilePolicy.ResolveActive(Settings.ActiveProfile, Settings.Profiles);
+        if (Settings.ActiveProfile.Equals(match, StringComparison.OrdinalIgnoreCase))
+        {
+            Settings.ActiveProfile = Settings.Profiles[0];
+        }
+
+        SaveSettings();
+
         foreach (var tab in Tabs.Where(tab =>
                      !tab.IsPrivate && tab.ProfileName.Equals(match, StringComparison.OrdinalIgnoreCase)).ToList())
         {
@@ -2452,13 +2463,6 @@ public sealed class BrowserShell : INotifyPropertyChanged
         _extensionsApplied.Remove(match);
         _extensionsApplied.Remove(runtimeName);
 
-        Settings.Profiles.Remove(match);
-        if (Settings.ActiveProfile.Equals(match, StringComparison.OrdinalIgnoreCase))
-        {
-            Settings.ActiveProfile = ProfilePolicy.ResolveActive(ProfilePolicy.DefaultName, Settings.Profiles);
-        }
-
-        SaveSettings();
         OnPropertyChanged(nameof(ActiveProfile));
         OnPropertyChanged(nameof(ProfileInitial));
         OnPropertyChanged(nameof(Settings));
@@ -4370,7 +4374,15 @@ public sealed class BrowserShell : INotifyPropertyChanged
         {
             if (temporary is not null)
             {
-                _contentHost?.Children.Remove(temporary);
+                if (temporary.Parent is Panel owner)
+                {
+                    owner.Children.Remove(temporary);
+                }
+                else
+                {
+                    _contentHost?.Children.Remove(temporary);
+                }
+
                 try
                 {
                     temporary.Dispose();

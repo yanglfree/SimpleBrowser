@@ -4030,43 +4030,37 @@ public partial class MainWindow : Window
         if (ctrl && shift && key == Key.B)
         {
             ToggleSidebar();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && shift && key == Key.E)
         {
             _ = OpenExtensionManagerAsync();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && shift && key == Key.D)
         {
             _ = ToggleSplitFromMenuAsync();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && shift && key == Key.T)
         {
             _ = _shell.ReopenClosedTabAsync();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.T)
         {
             _ = OpenNewTabAsync(isPrivate: false);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && shift && key == Key.N)
         {
             _ = OpenNewTabAsync(isPrivate: true);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.W)
@@ -4076,16 +4070,14 @@ public partial class MainWindow : Window
                 _ = _shell.CloseTabAsync(closing);
             }
 
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.L)
         {
             AddressBox.Focus();
             AddressBox.SelectAll();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if ((ctrl && key == Key.R) || key == Key.F5)
@@ -4095,50 +4087,43 @@ public partial class MainWindow : Window
                 _shell.Reload(reloading);
             }
 
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.F)
         {
             OpenFind();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.D)
         {
             OnStarClick(this, new RoutedEventArgs());
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.H)
         {
             ShowOverlay(Overlay.Library);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.J)
         {
             ShowOverlay(Overlay.Downloads);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.OemComma)
         {
             ShowOverlay(Overlay.Settings);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.P)
         {
             _shell.PrintActive();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.S)
@@ -4155,81 +4140,70 @@ public partial class MainWindow : Window
                 _shell.SavePageActive();
             }
 
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && (key == Key.OemPlus || key == Key.Add))
         {
             _shell.ZoomIn();
             SyncChrome(forceHomeBind: false);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && (key == Key.OemMinus || key == Key.Subtract))
         {
             _shell.ZoomOut();
             SyncChrome(forceHomeBind: false);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && (key == Key.D0 || key == Key.NumPad0))
         {
             _shell.ResetZoom();
             SyncChrome(forceHomeBind: false);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (key == Key.F11)
         {
             ToggleFullScreen();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (key == Key.F9)
         {
             _ = ToggleReaderAsync();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.Tab)
         {
             _ = _shell.SelectRelativeTabAsync(shift ? -1 : 1);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key >= Key.D1 && key <= Key.D8)
         {
             _ = _shell.SelectTabAtAsync(key - Key.D0);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (ctrl && key == Key.D9)
         {
             _ = _shell.SelectTabAtAsync(_shell.Tabs.Count);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (alt && key == Key.Left)
         {
             OnBackClick(this, new RoutedEventArgs());
-            e.Handled = true;
-            return;
+            return true;
         }
 
         if (alt && key == Key.Right)
         {
             OnForwardClick(this, new RoutedEventArgs());
-            e.Handled = true;
-            return;
+            return true;
         }
 
         return false;

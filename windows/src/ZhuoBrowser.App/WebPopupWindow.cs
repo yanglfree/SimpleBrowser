@@ -16,7 +16,6 @@ public sealed class WebPopupWindow : Window
     private readonly CoreWebView2Environment _environment;
     private readonly bool _inPrivate;
     private readonly string _profileName;
-    private readonly CoreWebView2WindowFeatures? _features;
 
     public WebPopupWindow(
         CoreWebView2Environment environment,
@@ -27,7 +26,6 @@ public sealed class WebPopupWindow : Window
         _environment = environment;
         _inPrivate = inPrivate;
         _profileName = profileName;
-        _features = features;
 
         var width = features is { HasSize: true } ? (int)features.Width : 520;
         var height = features is { HasSize: true } ? (int)features.Height : 720;
@@ -42,14 +40,14 @@ public sealed class WebPopupWindow : Window
         if (features is { HasPosition: true })
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
-            var left = (int)features.Left;
-            var top = (int)features.Top;
-            Left = Math.Clamp(left, SystemParameters.VirtualScreenLeft, Math.Max(
+            var leftLimit = Math.Max(
                 SystemParameters.VirtualScreenLeft,
-                SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - Width));
-            Top = Math.Clamp(top, SystemParameters.VirtualScreenTop, Math.Max(
+                SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - Width);
+            var topLimit = Math.Max(
                 SystemParameters.VirtualScreenTop,
-                SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - Height));
+                SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - Height);
+            Left = Math.Clamp((double)features.Left, SystemParameters.VirtualScreenLeft, leftLimit);
+            Top = Math.Clamp((double)features.Top, SystemParameters.VirtualScreenTop, topLimit);
         }
         else
         {
