@@ -61,6 +61,10 @@ public static class AppPaths
 
     public static string AccountPath => Path.Combine(StateFolder, "account.json");
 
+    /// <summary>The settings-scope document last pulled from the server, so a push can preserve the
+    /// fields another client owns instead of replacing the whole document with a Windows subset.</summary>
+    public static string SettingsSyncBasePath => Path.Combine(StateFolder, "settings-sync-base.json");
+
     public static string DownloadsFolder =>
         Ensure(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "ZhuoBrowser"));

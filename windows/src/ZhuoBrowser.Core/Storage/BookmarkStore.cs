@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace ZhuoBrowser.Core.Storage;
 
@@ -9,15 +10,30 @@ public sealed class BookmarkFolder
 
     public string Name { get; set; } = string.Empty;
 
-    public long CreatedAtUnix { get; set; }
+    /// <summary>SF Symbol-style icon name shared with macOS/Harmony; kept even when unused here.</summary>
+    public string IconName { get; set; } = "folder.fill";
 
-    public long UpdatedAtUnix { get; set; }
+    /// <summary>Whether the folder is shown on the start page grid (macOS default is true).</summary>
+    public bool IsPinnedToStartPage { get; set; } = true;
+
+    /// <summary>Manual order shared with the other clients.</summary>
+    public int SortOrder { get; set; }
+
+    /// <summary>UTC milliseconds. The v3 sync contract uses milliseconds end to end.</summary>
+    public long CreatedAtMs { get; set; }
+
+    public long UpdatedAtMs { get; set; }
 }
 
 /// <summary>
 /// A saved page. <see cref="FolderId"/> is empty for the root list; <see cref="IsFavorite"/>
 /// marks the pages shown on the new-tab grid (macOS has a separate favorites surface; Windows
 /// keeps both in one file so the star popover can do either).
+/// <para>
+/// The fields the Windows UI does not render still round-trip through cloud sync: dropping them
+/// would rewrite the shared document and silently destroy read-later state, tags and custom icons
+/// on the user's iPhone/Harmony device.
+/// </para>
 /// </summary>
 public sealed class Bookmark
 {
@@ -27,9 +43,24 @@ public sealed class Bookmark
 
     public string Title { get; set; } = string.Empty;
 
-    public long AddedAtUnix { get; set; }
+    /// <summary>Compact label used by the macOS/Harmony tile grid.</summary>
+    public string ShortTitle { get; set; } = string.Empty;
 
-    public long UpdatedAtUnix { get; set; }
+    /// <summary>Read-Later flag owned by the other clients; Windows keeps the value but has no UI.</summary>
+    public bool IsRead { get; set; } = true;
+
+    public List<string> Tags { get; set; } = new();
+
+    public string IconName { get; set; } = "bookmark.fill";
+
+    public string IconLetter { get; set; } = string.Empty;
+
+    public string ColorHex { get; set; } = string.Empty;
+
+    /// <summary>UTC milliseconds.</summary>
+    public long AddedAtMs { get; set; }
+
+    public long UpdatedAtMs { get; set; }
 
     public string FolderId { get; set; } = string.Empty;
 
@@ -37,6 +68,12 @@ public sealed class Bookmark
 
     /// <summary>Order on the new-tab grid; only meaningful while <see cref="IsFavorite"/> is true.</summary>
     public int FavoriteRank { get; set; }
+
+    /// <summary>
+    /// Order shared with the other clients. Kept in step with <see cref="FavoriteRank"/> while the
+    /// entry is pinned, and otherwise preserved exactly as the remote device sent it.
+    /// </summary>
+    public int SortOrder { get; set; }
 }
 
 /// <summary>Deletion marker, exchanged with the other clients so a remove propagates.</summary>
@@ -48,7 +85,8 @@ public sealed class BookmarkTombstone
 
     public bool IsFolder { get; set; }
 
-    public long DeletedAtUnix { get; set; }
+    /// <summary>UTC milliseconds.</summary>
+    public long DeletedAtMs { get; set; }
 }
 
 /// <summary>On-disk shape, versioned so a future folder tree can migrate without guessing.</summary>
@@ -64,6 +102,10 @@ public sealed class BookmarkDocument
 
     /// <summary>Last bookmarks-scope version acknowledged by the sync server.</summary>
     public int SyncedVersion { get; set; }
+
+    /// <summary>Local edits exist that the server has not acknowledged yet. Persisted so a push
+    /// still happens after the app is closed before its first sync.</summary>
+    public bool Dirty { get; set; }
 }
 
 /// <summary>
@@ -75,6 +117,20 @@ public sealed class BookmarkStore
     public const int MaxFolders = 50;
     public const int MaxFavorites = 24;
     public const int MaxEntries = 5000;
+
+    /// <summary>Tombstones older than this are dropped (matches the shared 60-day retention).</summary>
+    public const long TombstoneRetentionMs = 60L * 24 * 60 * 60 * 1000;
+
+    /// <summary>Values below this are legacy second-precision timestamps, not milliseconds.</summary>
+    private const long MillisecondThreshold = 10_000_000_000;
+
+    private static readonly (string Legacy, string Current)[] LegacyTimestamps =
+    {
+        ("addedAtUnix", "addedAtMs"),
+        ("updatedAtUnix", "updatedAtMs"),
+        ("createdAtUnix", "createdAtMs"),
+        ("deletedAtUnix", "deletedAtMs"),
+    };
 
     private readonly string _path;
     private readonly List<Bookmark> _entries;
@@ -103,18 +159,27 @@ public sealed class BookmarkStore
         try
         {
             var text = File.ReadAllText(path);
-            var trimmed = text.TrimStart();
-            if (trimmed.StartsWith('['))
+            var node = JsonNode.Parse(text);
+            var root = node switch
             {
-                // Legacy: a bare array of bookmarks, written by the first preview shell.
-                var legacy = JsonSerializer.Deserialize<List<Bookmark>>(text, JsonStore.Options) ?? new List<Bookmark>();
-                return new BookmarkStore(path, legacy);
+                JsonArray legacyArray => new JsonObject { ["entries"] = legacyArray.DeepClone() },
+                JsonObject objectRoot => objectRoot,
+                _ => null,
+            };
+            if (root is null)
+            {
+                return new BookmarkStore(path);
             }
 
-            var document = JsonSerializer.Deserialize<BookmarkDocument>(text, JsonStore.Options) ?? new BookmarkDocument();
-            return new BookmarkStore(path, document.Entries, document.Folders, document.Tombstones)
+            MigrateLegacyTimestamps(root["folders"]);
+            MigrateLegacyTimestamps(root["entries"]);
+            MigrateLegacyTimestamps(root["tombstones"]);
+
+            var decoded = root.Deserialize<BookmarkDocument>(JsonStore.Options) ?? new BookmarkDocument();
+            return new BookmarkStore(path, decoded.Entries, decoded.Folders, decoded.Tombstones)
             {
-                SyncedVersion = document.SyncedVersion,
+                SyncedVersion = decoded.SyncedVersion,
+                IsDirty = decoded.Dirty,
             };
         }
         catch (JsonException)
@@ -127,6 +192,48 @@ public sealed class BookmarkStore
         }
     }
 
+    /// <summary>
+    /// Earlier builds wrote second-precision keys (<c>addedAtUnix</c>). Rewriting them in place
+    /// keeps real timestamps instead of letting the JSON binder default them to 0 and then
+    /// "repairing" the entry with the current time.
+    /// </summary>
+    private static void MigrateLegacyTimestamps(JsonNode? node)
+    {
+        if (node is not JsonArray array)
+        {
+            return;
+        }
+
+        foreach (var element in array)
+        {
+            if (element is not JsonObject entry)
+            {
+                continue;
+            }
+
+            foreach (var (legacy, current) in LegacyTimestamps)
+            {
+                if (!entry.TryGetPropertyValue(legacy, out var legacyValue))
+                {
+                    continue;
+                }
+
+                entry.Remove(legacy);
+                if (entry.ContainsKey(current) || legacyValue is null)
+                {
+                    continue;
+                }
+
+                if (legacyValue is JsonValue scalar &&
+                    scalar.TryGetValue(out long seconds) &&
+                    seconds > 0)
+                {
+                    entry[current] = seconds < MillisecondThreshold ? seconds * 1000 : seconds;
+                }
+            }
+        }
+    }
+
     public IReadOnlyList<Bookmark> Entries => _entries;
 
     public IReadOnlyList<BookmarkFolder> Folders => _folders;
@@ -135,11 +242,14 @@ public sealed class BookmarkStore
 
     public int SyncedVersion { get; set; }
 
+    /// <summary>True when local edits have not been acknowledged by a scope push yet.</summary>
+    public bool IsDirty { get; private set; }
+
     /// <summary>New-tab grid order: explicit rank, then most recently added.</summary>
     public IReadOnlyList<Bookmark> Favorites =>
         _entries.Where(entry => entry.IsFavorite)
             .OrderBy(entry => entry.FavoriteRank)
-            .ThenByDescending(entry => entry.AddedAtUnix)
+            .ThenByDescending(entry => entry.AddedAtMs)
             .Take(MaxFavorites)
             .ToList();
 
@@ -193,16 +303,18 @@ public sealed class BookmarkStore
             }
         }
 
+        var now = NowMs();
         var bookmark = new Bookmark
         {
             Url = url.Trim(),
             Title = string.IsNullOrWhiteSpace(title) ? url.Trim() : title.Trim(),
-            AddedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            AddedAtMs = now,
+            UpdatedAtMs = now,
             FolderId = FindFolder(folderId ?? string.Empty) is null ? string.Empty : folderId!,
             IsFavorite = favorite,
             FavoriteRank = favorite ? NextFavoriteRank() : 0,
         };
+        bookmark.SortOrder = bookmark.FavoriteRank;
 
         _entries.Insert(0, bookmark);
         if (_entries.Count > MaxEntries)
@@ -210,6 +322,7 @@ public sealed class BookmarkStore
             _entries.RemoveRange(MaxEntries, _entries.Count - MaxEntries);
         }
 
+        MarkDirty();
         return bookmark;
     }
 
@@ -227,9 +340,10 @@ public sealed class BookmarkStore
             Id = existing.Id,
             Url = existing.Url,
             IsFolder = false,
-            DeletedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            DeletedAtMs = NowMs(),
         });
         CompactFavoriteRanks();
+        MarkDirty();
     }
 
     public void Update(string url, string? title = null, string? folderId = null)
@@ -250,7 +364,8 @@ public sealed class BookmarkStore
             existing.FolderId = FindFolder(folderId) is null ? string.Empty : folderId;
         }
 
-        existing.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        existing.UpdatedAtMs = NowMs();
+        MarkDirty();
     }
 
     public void Move(string url, string folderId) => Update(url, folderId: folderId);
@@ -278,8 +393,10 @@ public sealed class BookmarkStore
 
         existing.IsFavorite = favorite;
         existing.FavoriteRank = favorite ? NextFavoriteRank() : 0;
-        existing.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        existing.SortOrder = existing.FavoriteRank;
+        existing.UpdatedAtMs = NowMs();
         CompactFavoriteRanks();
+        MarkDirty();
     }
 
     /// <summary>Moves a favorite earlier or later in the new-tab grid by one slot.</summary>
@@ -294,12 +411,15 @@ public sealed class BookmarkStore
         }
 
         (favorites[index], favorites[target]) = (favorites[target], favorites[index]);
+        var now = NowMs();
         for (var position = 0; position < favorites.Count; position++)
         {
             favorites[position].FavoriteRank = position;
-            favorites[position].UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            favorites[position].SortOrder = position;
+            favorites[position].UpdatedAtMs = now;
         }
 
+        MarkDirty();
         return true;
     }
 
@@ -316,13 +436,16 @@ public sealed class BookmarkStore
             return null;
         }
 
+        var now = NowMs();
         var folder = new BookmarkFolder
         {
             Name = clean,
-            CreatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            CreatedAtMs = now,
+            UpdatedAtMs = now,
+            SortOrder = _folders.Count,
         };
         _folders.Add(folder);
+        MarkDirty();
         return folder;
     }
 
@@ -342,7 +465,8 @@ public sealed class BookmarkStore
         }
 
         folder.Name = clean;
-        folder.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        folder.UpdatedAtMs = NowMs();
+        MarkDirty();
         return true;
     }
 
@@ -355,10 +479,11 @@ public sealed class BookmarkStore
             return false;
         }
 
+        var now = NowMs();
         foreach (var bookmark in _entries.Where(entry => entry.FolderId == id))
         {
             bookmark.FolderId = string.Empty;
-            bookmark.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            bookmark.UpdatedAtMs = now;
         }
 
         _folders.Remove(folder);
@@ -366,10 +491,19 @@ public sealed class BookmarkStore
         {
             Id = folder.Id,
             IsFolder = true,
-            DeletedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            DeletedAtMs = now,
         });
+        MarkDirty();
         return true;
     }
+
+    /// <summary>Marks the scope push as acknowledged.</summary>
+    public void MarkSynced()
+    {
+        IsDirty = false;
+    }
+
+    private void MarkDirty() => IsDirty = true;
 
     /// <summary>Clamps whatever survived the file into a usable shape and returns true when it changed.</summary>
     public bool Normalize()
@@ -381,25 +515,21 @@ public sealed class BookmarkStore
                 Entries = _entries,
                 Tombstones = _tombstones,
                 SyncedVersion = SyncedVersion,
+                Dirty = IsDirty,
             },
             JsonStore.Options);
 
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var now = NowMs();
         var seenFolderIds = new HashSet<string>(StringComparer.Ordinal);
         var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _folders.RemoveAll(folder =>
         {
             folder.Id = string.IsNullOrWhiteSpace(folder.Id) ? Guid.NewGuid().ToString("N") : folder.Id;
             folder.Name = (folder.Name ?? string.Empty).Trim();
-            if (folder.CreatedAtUnix <= 0)
-            {
-                folder.CreatedAtUnix = now;
-            }
-
-            if (folder.UpdatedAtUnix <= 0)
-            {
-                folder.UpdatedAtUnix = folder.CreatedAtUnix;
-            }
+            folder.IconName = NormalizeIconName(folder.IconName, "folder.fill");
+            folder.CreatedAtMs = NormalizeTimestamp(folder.CreatedAtMs, now);
+            folder.UpdatedAtMs = NormalizeTimestamp(folder.UpdatedAtMs, folder.CreatedAtMs);
+            folder.SortOrder = Math.Max(0, folder.SortOrder);
 
             return folder.Name.Length == 0 ||
                    !seenFolderIds.Add(folder.Id) ||
@@ -422,15 +552,17 @@ public sealed class BookmarkStore
             }
 
             bookmark.Title = string.IsNullOrWhiteSpace(bookmark.Title) ? bookmark.Url : bookmark.Title.Trim();
-            if (bookmark.AddedAtUnix <= 0)
-            {
-                bookmark.AddedAtUnix = now;
-            }
-
-            if (bookmark.UpdatedAtUnix <= 0)
-            {
-                bookmark.UpdatedAtUnix = bookmark.AddedAtUnix;
-            }
+            bookmark.ShortTitle = (bookmark.ShortTitle ?? string.Empty).Trim();
+            bookmark.IconName = NormalizeIconName(bookmark.IconName, "bookmark.fill");
+            bookmark.IconLetter = (bookmark.IconLetter ?? string.Empty).Trim();
+            bookmark.ColorHex = (bookmark.ColorHex ?? string.Empty).Trim();
+            bookmark.Tags = (bookmark.Tags ?? new List<string>())
+                .Where(tag => !string.IsNullOrWhiteSpace(tag))
+                .Select(tag => tag.Trim())
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            bookmark.AddedAtMs = NormalizeTimestamp(bookmark.AddedAtMs, now);
+            bookmark.UpdatedAtMs = NormalizeTimestamp(bookmark.UpdatedAtMs, bookmark.AddedAtMs);
 
             if (!string.IsNullOrEmpty(bookmark.FolderId) && !folderIds.Contains(bookmark.FolderId))
             {
@@ -442,6 +574,11 @@ public sealed class BookmarkStore
                 bookmark.FavoriteRank = 0;
             }
 
+            if (bookmark.SortOrder < 0)
+            {
+                bookmark.SortOrder = 0;
+            }
+
             return false;
         });
         if (_entries.Count > MaxEntries)
@@ -450,18 +587,15 @@ public sealed class BookmarkStore
         }
 
         var seenTombstones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var cutoff = now - (30 * 24 * 60 * 60);
+        var cutoff = now - TombstoneRetentionMs;
         _tombstones.RemoveAll(tombstone =>
         {
             tombstone.Id = (tombstone.Id ?? string.Empty).Trim();
             tombstone.Url = (tombstone.Url ?? string.Empty).Trim();
-            if (tombstone.DeletedAtUnix <= 0)
-            {
-                tombstone.DeletedAtUnix = now;
-            }
+            tombstone.DeletedAtMs = NormalizeTimestamp(tombstone.DeletedAtMs, now);
 
             var key = tombstone.IsFolder ? "f:" + tombstone.Id : "u:" + tombstone.Url;
-            return tombstone.DeletedAtUnix < cutoff ||
+            return tombstone.DeletedAtMs < cutoff ||
                    (tombstone.Id.Length == 0 && tombstone.Url.Length == 0) ||
                    !seenTombstones.Add(key);
         });
@@ -472,7 +606,7 @@ public sealed class BookmarkStore
 
         var favorites = _entries.Where(entry => entry.IsFavorite)
             .OrderBy(entry => entry.FavoriteRank)
-            .ThenByDescending(entry => entry.AddedAtUnix)
+            .ThenByDescending(entry => entry.AddedAtMs)
             .ToList();
         for (var index = 0; index < favorites.Count; index++)
         {
@@ -481,6 +615,10 @@ public sealed class BookmarkStore
             {
                 favorites[index].IsFavorite = false;
                 favorites[index].FavoriteRank = 0;
+            }
+            else
+            {
+                favorites[index].SortOrder = index;
             }
         }
 
@@ -496,6 +634,7 @@ public sealed class BookmarkStore
                 Entries = _entries,
                 Tombstones = _tombstones,
                 SyncedVersion = SyncedVersion,
+                Dirty = IsDirty,
             },
             JsonStore.Options);
         return !string.Equals(before, after, StringComparison.Ordinal);
@@ -510,6 +649,7 @@ public sealed class BookmarkStore
             Entries = _entries,
             Tombstones = _tombstones,
             SyncedVersion = SyncedVersion,
+            Dirty = IsDirty,
         });
     }
 
@@ -522,10 +662,7 @@ public sealed class BookmarkStore
             return;
         }
 
-        if (tombstone.DeletedAtUnix <= 0)
-        {
-            tombstone.DeletedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        }
+        tombstone.DeletedAtMs = NormalizeTimestamp(tombstone.DeletedAtMs, NowMs());
 
         _tombstones.RemoveAll(existing =>
             existing.IsFolder == tombstone.IsFolder &&
@@ -535,19 +672,24 @@ public sealed class BookmarkStore
         _tombstones.Add(tombstone);
     }
 
-    /// <summary>Applies a remote deletion and records the marker so it propagates onward.</summary>
+    /// <summary>
+    /// Applies a remote deletion and records the marker so it propagates onward. A tombstone only
+    /// wins against data that is not newer than it, otherwise a re-created bookmark would be
+    /// deleted again by the stale marker.
+    /// </summary>
     public bool ApplyTombstone(BookmarkTombstone tombstone)
     {
         var changed = false;
         if (tombstone.IsFolder)
         {
             var folder = FindFolder(tombstone.Id);
-            if (folder is not null)
+            if (folder is not null && tombstone.DeletedAtMs >= folder.UpdatedAtMs)
             {
+                var now = NowMs();
                 foreach (var bookmark in _entries.Where(entry => entry.FolderId == folder.Id))
                 {
                     bookmark.FolderId = string.Empty;
-                    bookmark.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    bookmark.UpdatedAtMs = now;
                 }
 
                 _folders.Remove(folder);
@@ -557,13 +699,19 @@ public sealed class BookmarkStore
         else
         {
             var removed = _entries.RemoveAll(entry =>
-                entry.Id.Equals(tombstone.Id, StringComparison.Ordinal) ||
-                (!string.IsNullOrEmpty(tombstone.Url) &&
-                 entry.Url.Equals(tombstone.Url, StringComparison.OrdinalIgnoreCase)));
+                tombstone.DeletedAtMs >= entry.UpdatedAtMs &&
+                (entry.Id.Equals(tombstone.Id, StringComparison.Ordinal) ||
+                 (!string.IsNullOrEmpty(tombstone.Url) &&
+                  entry.Url.Equals(tombstone.Url, StringComparison.OrdinalIgnoreCase))));
             changed = removed > 0;
         }
 
         AddTombstone(tombstone);
+        if (changed)
+        {
+            MarkDirty();
+        }
+
         return changed;
     }
 
@@ -581,14 +729,19 @@ public sealed class BookmarkStore
             }
 
             _folders.Add(remote);
+            MarkDirty();
             return remote;
         }
 
-        if (remote.UpdatedAtUnix > existing.UpdatedAtUnix &&
-            !string.IsNullOrWhiteSpace(remote.Name))
+        if (remote.UpdatedAtMs > existing.UpdatedAtMs)
         {
-            existing.Name = remote.Name.Trim();
-            existing.UpdatedAtUnix = remote.UpdatedAtUnix;
+            existing.Name = string.IsNullOrWhiteSpace(remote.Name) ? existing.Name : remote.Name.Trim();
+            existing.IconName = NormalizeIconName(remote.IconName, existing.IconName);
+            existing.IsPinnedToStartPage = remote.IsPinnedToStartPage;
+            existing.SortOrder = Math.Max(0, remote.SortOrder);
+            existing.UpdatedAtMs = remote.UpdatedAtMs;
+            existing.CreatedAtMs = remote.CreatedAtMs > 0 ? remote.CreatedAtMs : existing.CreatedAtMs;
+            MarkDirty();
         }
 
         return existing;
@@ -607,27 +760,49 @@ public sealed class BookmarkStore
             }
 
             remote.Title = string.IsNullOrWhiteSpace(remote.Title) ? remote.Url : remote.Title.Trim();
-            remote.UpdatedAtUnix = remote.UpdatedAtUnix > 0
-                ? remote.UpdatedAtUnix
-                : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            remote.AddedAtUnix = remote.AddedAtUnix > 0 ? remote.AddedAtUnix : remote.UpdatedAtUnix;
+            remote.UpdatedAtMs = NormalizeTimestamp(remote.UpdatedAtMs, NowMs());
+            remote.AddedAtMs = NormalizeTimestamp(remote.AddedAtMs, remote.UpdatedAtMs);
             _entries.Insert(0, remote);
+            MarkDirty();
             return remote;
         }
 
-        if (remote.UpdatedAtUnix > existing.UpdatedAtUnix)
+        if (remote.UpdatedAtMs > existing.UpdatedAtMs)
         {
+            // Newest wins for the whole record: copying only some fields is what made a device
+            // with an older view of the document resurrect stale titles/folder placement.
+            existing.Url = remote.Url.Trim();
             existing.Title = string.IsNullOrWhiteSpace(remote.Title) ? existing.Url : remote.Title.Trim();
+            existing.ShortTitle = (remote.ShortTitle ?? string.Empty).Trim();
             existing.FolderId = FindFolder(remote.FolderId) is null ? string.Empty : remote.FolderId;
-            existing.IsFavorite = existing.IsFavorite || remote.IsFavorite;
-            existing.UpdatedAtUnix = remote.UpdatedAtUnix;
-            if (remote.IsFavorite)
-            {
-                existing.FavoriteRank = remote.FavoriteRank;
-            }
+            existing.IsRead = remote.IsRead;
+            existing.Tags = (remote.Tags ?? new List<string>()).ToList();
+            existing.IconName = NormalizeIconName(remote.IconName, existing.IconName);
+            existing.IconLetter = string.IsNullOrWhiteSpace(remote.IconLetter)
+                ? existing.IconLetter
+                : remote.IconLetter.Trim();
+            existing.ColorHex = (remote.ColorHex ?? string.Empty).Trim();
+            existing.IsFavorite = remote.IsFavorite;
+            existing.FavoriteRank = remote.IsFavorite ? Math.Max(0, remote.SortOrder) : 0;
+            existing.SortOrder = Math.Max(0, remote.SortOrder);
+            existing.AddedAtMs = remote.AddedAtMs > 0 ? remote.AddedAtMs : existing.AddedAtMs;
+            existing.UpdatedAtMs = remote.UpdatedAtMs;
+            MarkDirty();
         }
 
         return existing;
+    }
+
+    /// <summary>UTC milliseconds, with legacy second values promoted on the way in.</summary>
+    public static long NormalizeTimestamp(long value, long fallbackMs) =>
+        value <= 0 ? fallbackMs : value < MillisecondThreshold ? value * 1000 : value;
+
+    public static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private static string NormalizeIconName(string? value, string fallback)
+    {
+        var clean = (value ?? string.Empty).Trim();
+        return clean.Length == 0 ? fallback : clean;
     }
 
     private int NextFavoriteRank() =>

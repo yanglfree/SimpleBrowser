@@ -57,9 +57,11 @@ public sealed class BrowserShell : INotifyPropertyChanged
     private bool _suppressZoomPersist;
     private bool _enforcingResidency;
     private CoreWebView2Profile? _profile;
+    private readonly SettingsSyncBaseDocument _settingsSyncBase;
 
     public BrowserShell()
     {
+        _settingsSyncBase = SettingsSyncBaseDocument.Load(AppPaths.SettingsSyncBasePath);
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromMilliseconds(700),
@@ -1477,9 +1479,13 @@ public sealed class BrowserShell : INotifyPropertyChanged
         return changed;
     }
 
+    /// <summary>True when local bookmark edits have not been acknowledged by a scope push.</summary>
+    public bool BookmarksDirty => Bookmarks.IsDirty;
+
     public void MarkBookmarksSynced(int version)
     {
         Bookmarks.SyncedVersion = Math.Max(0, version);
+        Bookmarks.MarkSynced();
         Bookmarks.Save();
     }
 
@@ -2511,6 +2517,17 @@ public sealed class BrowserShell : INotifyPropertyChanged
     }
 
     /// <summary>Applies a cloud settings document without marking it as a new local edit.</summary>
+    /// <summary>
+    /// The scope document the user's other devices last published. A push replaces that document
+    /// wholesale, so the snapshot is how a Windows push keeps macOS-only fields (Safe Browsing,
+    /// DoH, web dark mode, …) instead of wiping them.
+    /// </summary>
+    public void RememberRemoteSettingsPayload(string payloadJson, long updatedAtMs, int version)
+    {
+        _settingsSyncBase.Remember(payloadJson, updatedAtMs, version);
+        _settingsSyncBase.Save(AppPaths.SettingsSyncBasePath);
+    }
+
     public bool ApplyRemoteSettingsPayload(string payloadJson)
     {
         var (changed, _) = SettingsSyncPolicy.ApplyRemote(Settings, payloadJson);
@@ -2521,18 +2538,21 @@ public sealed class BrowserShell : INotifyPropertyChanged
 
         BrowserSettings.Normalize(Settings);
         JsonStore.Save(AppPaths.SettingsPath, Settings);
-        OnPropertyChanged(nameof(Settings));
-        OnPropertyChanged(nameof(AdsBlockEnabled));
-        OnPropertyChanged(nameof(MemoryStateLabel));
+
+        // A merged document has to reach the live chrome and webviews immediately; otherwise the
+        // window keeps showing the previous theme until the next restart.
+        ApplyRuntimeSettings(persist: false);
         LibraryChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
     public object BuildSettingsSyncPayload() =>
         SettingsSyncPolicy.BuildPayload(
-            Settings, Settings.UpdatedAtMs > 0
+            Settings,
+            Settings.UpdatedAtMs > 0
                 ? Settings.UpdatedAtMs
-                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            _settingsSyncBase.PayloadJson);
 
     public void MarkSettingsSynced(int version)
     {
@@ -2541,9 +2561,20 @@ public sealed class BrowserShell : INotifyPropertyChanged
         JsonStore.Save(AppPaths.SettingsPath, Settings);
     }
 
-    public void ApplyRuntimeSettings()
+    public void ApplyRuntimeSettings(bool persist = true)
     {
-        SaveSettings();
+        if (persist)
+        {
+            SaveSettings();
+        }
+        else
+        {
+            BrowserSettings.Normalize(Settings);
+        }
+
+        ThemeService.Apply(Settings.Theme);
+        _isDark = ThemeService.IsDark;
+        OnPropertyChanged(nameof(IsDark));
         foreach (var tab in Tabs)
         {
             if (tab.Core is { } core)

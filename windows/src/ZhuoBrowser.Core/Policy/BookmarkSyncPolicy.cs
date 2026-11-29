@@ -5,12 +5,16 @@ namespace ZhuoBrowser.Core.Policy;
 
 /// <summary>
 /// Bookmark-scope sync document compatible with the macOS/Harmony v3 payload: folders, items and
-/// tombstones. The merge is union-by-URL/ID with newest-wins timestamps, so local additions and
-/// remote additions both survive and a deletion propagates through the tombstone list.
+/// tombstones. The merge mirrors <c>core/src/sync-policy.mjs</c> — union by URL/ID, newest-wins
+/// timestamps, tombstones that only win against data they are not older than — so a Windows edit
+/// can never rewrite the shared document into a lossy shape.
 /// </summary>
 public static class BookmarkSyncPolicy
 {
-    public static Dictionary<string, object?> BuildPayload(BookmarkStore store)
+    /// <summary>Wire version understood by every client.</summary>
+    public const int PayloadVersion = 3;
+
+    public static Dictionary<string, object?> BuildPayload(BookmarkStore store, long? nowMs = null)
     {
         var folderOrder = store.Folders
             .Select((folder, index) => new { folder, index })
@@ -18,41 +22,61 @@ public static class BookmarkSyncPolicy
 
         return new Dictionary<string, object?>
         {
-            ["version"] = 3,
+            ["version"] = PayloadVersion,
             ["folders"] = store.Folders.Select(folder => (object)new Dictionary<string, object?>
             {
                 ["id"] = folder.Id,
                 ["name"] = folder.Name,
-                ["iconName"] = "folder.fill",
-                ["createdAt"] = folder.CreatedAtUnix * 1000,
-                ["updatedAt"] = Math.Max(folder.CreatedAtUnix, folder.UpdatedAtUnix) * 1000,
-                ["sortOrder"] = folderOrder.TryGetValue(folder.Id, out var order) ? order : 0,
-                ["isPinnedToStartPage"] = true,
+                ["iconName"] = IconOrFallback(folder.IconName, "folder.fill"),
+                ["createdAt"] = Positive(folder.CreatedAtMs),
+                ["updatedAt"] = Math.Max(Positive(folder.CreatedAtMs), Positive(folder.UpdatedAtMs)),
+                ["sortOrder"] = folder.SortOrder >= 0
+                    ? folder.SortOrder
+                    : folderOrder.TryGetValue(folder.Id, out var order) ? order : 0,
+                ["isPinnedToStartPage"] = folder.IsPinnedToStartPage,
             }).ToList(),
-            ["items"] = store.Entries.Select(bookmark => (object)new Dictionary<string, object?>
-            {
-                ["id"] = bookmark.Id,
-                ["title"] = bookmark.Title,
-                ["url"] = bookmark.Url,
-                ["folderId"] = string.IsNullOrEmpty(bookmark.FolderId) ? null : bookmark.FolderId,
-                ["createdAt"] = bookmark.AddedAtUnix * 1000,
-                ["updatedAt"] = Math.Max(bookmark.AddedAtUnix, bookmark.UpdatedAtUnix) * 1000,
-                ["isRead"] = true,
-                ["tags"] = Array.Empty<string>(),
-                ["isPinnedToStartPage"] = bookmark.IsFavorite,
-                ["iconName"] = "bookmark.fill",
-                ["iconLetter"] = Initial(bookmark.Title, bookmark.Url),
-                ["colorHex"] = string.Empty,
-                ["sortOrder"] = bookmark.FavoriteRank,
-            }).ToList(),
+            ["items"] = store.Entries.Select(bookmark => (object)BuildItem(bookmark)).ToList(),
             ["tombstones"] = store.Tombstones.Select(tombstone => (object)new Dictionary<string, object?>
             {
                 ["id"] = tombstone.Id,
                 ["url"] = string.IsNullOrEmpty(tombstone.Url) ? null : tombstone.Url,
                 ["isFolder"] = tombstone.IsFolder,
-                ["deletedAt"] = tombstone.DeletedAtUnix * 1000,
+                ["deletedAt"] = Math.Max(0, tombstone.DeletedAtMs),
             }).ToList(),
+            ["updatedAt"] = nowMs ?? BookmarkStore.NowMs(),
         };
+    }
+
+    private static Dictionary<string, object?> BuildItem(Bookmark bookmark)
+    {
+        var item = new Dictionary<string, object?>
+        {
+            ["id"] = bookmark.Id,
+            ["title"] = bookmark.Title,
+            ["url"] = bookmark.Url,
+            ["folderId"] = string.IsNullOrEmpty(bookmark.FolderId) ? null : bookmark.FolderId,
+            ["createdAt"] = Positive(bookmark.AddedAtMs),
+            ["updatedAt"] = Math.Max(Positive(bookmark.AddedAtMs), Positive(bookmark.UpdatedAtMs)),
+            ["isRead"] = bookmark.IsRead,
+            ["tags"] = (bookmark.Tags ?? new List<string>()).ToArray(),
+            ["isPinnedToStartPage"] = bookmark.IsFavorite,
+            ["iconName"] = IconOrFallback(bookmark.IconName, "bookmark.fill"),
+            ["iconLetter"] = string.IsNullOrWhiteSpace(bookmark.IconLetter)
+                ? Initial(bookmark.Title, bookmark.Url)
+                : bookmark.IconLetter,
+            ["colorHex"] = bookmark.ColorHex ?? string.Empty,
+            ["sortOrder"] = bookmark.SortOrder >= 0
+                ? bookmark.SortOrder
+                : bookmark.IsFavorite ? bookmark.FavoriteRank : 0,
+        };
+
+        var shortTitle = (bookmark.ShortTitle ?? string.Empty).Trim();
+        if (shortTitle.Length > 0)
+        {
+            item["shortTitle"] = shortTitle;
+        }
+
+        return item;
     }
 
     /// <summary>Merges a remote payload into the local store and returns whether anything changed.</summary>
@@ -73,6 +97,14 @@ public static class BookmarkSyncPolicy
             }
 
             var changed = false;
+            var now = BookmarkStore.NowMs();
+            var cutoff = now - BookmarkStore.TombstoneRetentionMs;
+
+            // Tombstones are collected before anything is imported so an item that was re-created
+            // after the deletion is not silently dropped by the stale marker.
+            var deletedFolderAt = new Dictionary<string, long>(StringComparer.Ordinal);
+            var deletedItemByIdAt = new Dictionary<string, long>(StringComparer.Ordinal);
+            var deletedItemByUrlAt = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 
             if (root.TryGetProperty("tombstones", out var tombstones) &&
                 tombstones.ValueKind == JsonValueKind.Array)
@@ -84,11 +116,32 @@ public static class BookmarkSyncPolicy
                         Id = String(item, "id"),
                         Url = String(item, "url"),
                         IsFolder = Bool(item, "isFolder"),
-                        DeletedAtUnix = Seconds(Long(item, "deletedAt")),
+                        DeletedAtMs = Timestamp(item, "deletedAt", now),
                     };
                     if (tombstone.Id.Length == 0 && tombstone.Url.Length == 0)
                     {
                         continue;
+                    }
+
+                    if (tombstone.DeletedAtMs < cutoff)
+                    {
+                        continue;
+                    }
+
+                    if (tombstone.IsFolder)
+                    {
+                        deletedFolderAt[tombstone.Id] =
+                            Math.Max(deletedFolderAt.GetValueOrDefault(tombstone.Id, 0), tombstone.DeletedAtMs);
+                    }
+                    else
+                    {
+                        deletedItemByIdAt[tombstone.Id] =
+                            Math.Max(deletedItemByIdAt.GetValueOrDefault(tombstone.Id, 0), tombstone.DeletedAtMs);
+                        if (tombstone.Url.Length > 0)
+                        {
+                            deletedItemByUrlAt[tombstone.Url] =
+                                Math.Max(deletedItemByUrlAt.GetValueOrDefault(tombstone.Url, 0), tombstone.DeletedAtMs);
+                        }
                     }
 
                     changed |= store.ApplyTombstone(tombstone);
@@ -107,17 +160,26 @@ public static class BookmarkSyncPolicy
                         continue;
                     }
 
+                    var updatedAt = Timestamp(item, "updatedAt", now);
+                    if (deletedFolderAt.TryGetValue(id, out var deletedAt) && deletedAt >= updatedAt)
+                    {
+                        continue;
+                    }
+
                     var folder = new BookmarkFolder
                     {
                         Id = id,
                         Name = name,
-                        CreatedAtUnix = Seconds(Long(item, "createdAt")),
-                        UpdatedAtUnix = Seconds(Long(item, "updatedAt")),
+                        IconName = IconOrFallback(String(item, "iconName"), "folder.fill"),
+                        IsPinnedToStartPage = OptionalBool(item, "isPinnedToStartPage") ?? true,
+                        SortOrder = (int)Math.Clamp(Long(item, "sortOrder"), 0, int.MaxValue),
+                        CreatedAtMs = Timestamp(item, "createdAt", updatedAt),
+                        UpdatedAtMs = updatedAt,
                     };
                     var before = store.Folders.Count;
                     var imported = store.ImportFolder(folder);
                     changed |= before != store.Folders.Count ||
-                               imported.UpdatedAtUnix == folder.UpdatedAtUnix &&
+                               imported.UpdatedAtMs == folder.UpdatedAtMs &&
                                imported.Name.Equals(folder.Name, StringComparison.Ordinal);
                 }
             }
@@ -140,6 +202,17 @@ public static class BookmarkSyncPolicy
                     }
 
                     var id = String(item, "id");
+                    var updatedAt = Timestamp(item, "updatedAt", now);
+                    if (deletedItemByIdAt.TryGetValue(id, out var deletedById) && deletedById >= updatedAt)
+                    {
+                        continue;
+                    }
+
+                    if (deletedItemByUrlAt.TryGetValue(url, out var deletedByUrl) && deletedByUrl >= updatedAt)
+                    {
+                        continue;
+                    }
+
                     var folderId = String(item, "folderId");
                     if (folderId.Length == 0)
                     {
@@ -151,16 +224,23 @@ public static class BookmarkSyncPolicy
                         Id = id.Length == 0 ? Guid.NewGuid().ToString("N") : id,
                         Url = url,
                         Title = String(item, "title"),
+                        ShortTitle = String(item, "shortTitle"),
                         FolderId = folderId,
-                        AddedAtUnix = Seconds(Long(item, "createdAt")),
-                        UpdatedAtUnix = Seconds(Long(item, "updatedAt")),
+                        AddedAtMs = Timestamp(item, "createdAt", updatedAt),
+                        UpdatedAtMs = updatedAt,
+                        IsRead = OptionalBool(item, "isRead") ?? true,
+                        Tags = Strings(item, "tags"),
                         IsFavorite = Bool(item, "isPinnedToStartPage"),
-                        FavoriteRank = (int)Long(item, "sortOrder"),
+                        FavoriteRank = (int)Math.Clamp(Long(item, "sortOrder"), 0, int.MaxValue),
+                        SortOrder = (int)Math.Clamp(Long(item, "sortOrder"), 0, int.MaxValue),
+                        IconName = String(item, "iconName"),
+                        IconLetter = String(item, "iconLetter"),
+                        ColorHex = String(item, "colorHex"),
                     };
                     var before = store.Entries.Count;
                     var imported = store.ImportBookmark(bookmark);
                     changed |= before != store.Entries.Count ||
-                               imported.UpdatedAtUnix == bookmark.UpdatedAtUnix &&
+                               imported.UpdatedAtMs == bookmark.UpdatedAtMs &&
                                imported.Title.Equals(bookmark.Title, StringComparison.Ordinal);
                 }
             }
@@ -171,6 +251,14 @@ public static class BookmarkSyncPolicy
         {
             return false;
         }
+    }
+
+    private static long Positive(long value) => Math.Max(0, value);
+
+    private static string IconOrFallback(string? value, string fallback)
+    {
+        var clean = (value ?? string.Empty).Trim();
+        return clean.Length == 0 ? fallback : clean;
     }
 
     private static string Initial(string? title, string? url)
@@ -192,9 +280,27 @@ public static class BookmarkSyncPolicy
             ? value.GetString() ?? string.Empty
             : string.Empty;
 
-    private static bool Bool(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False &&
-        value.GetBoolean();
+    private static bool Bool(JsonElement element, string name) => OptionalBool(element, name) ?? false;
+
+    private static bool? OptionalBool(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : null;
+
+    private static List<string> Strings(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return new List<string>();
+        }
+
+        return value.EnumerateArray()
+            .Where(item => item.ValueKind == JsonValueKind.String)
+            .Select(item => (item.GetString() ?? string.Empty).Trim())
+            .Where(item => item.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
 
     private static long Long(JsonElement element, string name)
     {
@@ -211,7 +317,10 @@ public static class BookmarkSyncPolicy
         };
     }
 
-    /// <summary>Timestamps are milliseconds in the v3 payload; tolerate legacy seconds.</summary>
-    private static long Seconds(long value) =>
-        value <= 0 ? 0 : value < 10_000_000_000 ? value : value / 1000;
+    /// <summary>
+    /// Timestamps on the wire are UTC milliseconds; older payloads still carry seconds. Both are
+    /// promoted to milliseconds here so comparisons and the next push keep full precision.
+    /// </summary>
+    private static long Timestamp(JsonElement element, string name, long fallbackMs) =>
+        BookmarkStore.NormalizeTimestamp(Long(element, name), fallbackMs);
 }

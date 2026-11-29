@@ -1,3 +1,4 @@
+using System.Globalization;
 using ZhuoBrowser.Core.Models;
 using ZhuoBrowser.Core.Policy;
 using ZhuoBrowser.Core.Storage;
@@ -706,6 +707,78 @@ public class SettingsSyncTests
         using var document = System.Text.Json.JsonDocument.Parse("""{"updatedAt":1700000000}""");
         Assert.Equal(1_700_000_000_000, SettingsSyncPolicy.ReadTimestamp(document.RootElement));
     }
+
+    [Fact]
+    public void Push_preserves_fields_owned_by_other_clients()
+    {
+        var settings = new BrowserSettings { AdsBlockEnabled = true, UpdatedAtMs = 5_000 };
+        var pulled = """
+            {"blockAds":true,"safeBrowsingLevel":"standard","secureDNSEnabled":true,
+             "secureDNSProvider":"cloudflare","customSecureDNSURL":"https://dns.example/dns-query",
+             "javascriptJITOptimizationEnabled":false,"webDarkMode":2,
+             "webDarkModeExcludedHosts":["keep.test"],"minimumFontSize":14,
+             "customSearchTemplate":"https://search.test/?q=%s","updatedAt":4000}
+            """;
+
+        var payload = SettingsSyncPolicy.BuildPayload(settings, 5_000, pulled);
+        Assert.Equal("standard", payload["safeBrowsingLevel"]);
+        Assert.Equal(true, payload["secureDNSEnabled"]);
+        Assert.Equal("cloudflare", payload["secureDNSProvider"]);
+        Assert.Equal(2L, payload["webDarkMode"]);
+        Assert.Equal(new object?[] { "keep.test" }, (List<object?>)payload["webDarkModeExcludedHosts"]!);
+        Assert.Equal(14L, payload["minimumFontSize"]);
+        Assert.Equal("https://search.test/?q=%s", payload["customSearchTemplate"]);
+    }
+
+    [Fact]
+    public void Push_does_not_echo_stale_values_for_owned_keys()
+    {
+        var settings = new BrowserSettings { AdsBlockEnabled = false, UpdatedAtMs = 9_000 };
+        var payload = SettingsSyncPolicy.BuildPayload(settings, 9_000, """{"blockAds":true,"updatedAt":1}""");
+        Assert.Equal(false, payload["blockAds"]);
+        Assert.Equal(false, payload["adBlockEnabled"]);
+        Assert.Equal(9_000L, payload["updatedAt"]);
+    }
+
+    [Fact]
+    public void Canonical_appearance_and_reader_fields_round_trip()
+    {
+        var settings = new BrowserSettings
+        {
+            Theme = ThemeMode.Dark,
+            Reader = new ReaderSettings { FontSize = 21, LineHeightIndex = 2, Paper = ReaderPaper.Night },
+            AddressSuggestionsEnabled = false,
+        };
+        var payload = SettingsSyncPolicy.BuildPayload(settings, 1);
+        Assert.Equal(2, payload["appearance"]);
+        Assert.Equal(21, payload["readerFontSize"]);
+        Assert.Equal(240, payload["readerLineHeight"]);
+        Assert.Equal(2, payload["readerPaper"]);
+        Assert.Equal(false, payload["searchSuggestionsEnabled"]);
+
+        var target = new BrowserSettings { UpdatedAtMs = 1 };
+        var applied = SettingsSyncPolicy.ApplyRemote(target,
+            """{"appearance":1,"readerFontSize":15,"readerLineHeight":170,"readerPaper":0,"searchSuggestionsEnabled":false,"updatedAt":1000}""");
+        Assert.True(applied.Changed);
+        Assert.Equal(ThemeMode.Light, target.Theme);
+        Assert.Equal(15, target.Reader.FontSize);
+        Assert.Equal(0, target.Reader.LineHeightIndex);
+        Assert.Equal(ReaderPaper.White, target.Reader.Paper);
+        Assert.False(target.AddressSuggestionsEnabled);
+    }
+
+    [Fact]
+    public void Theme_wire_order_differs_from_the_windows_enum_order()
+    {
+        Assert.Equal(0, SettingsSyncPolicy.ToWireAppearance(ThemeMode.System));
+        Assert.Equal(1, SettingsSyncPolicy.ToWireAppearance(ThemeMode.Light));
+        Assert.Equal(2, SettingsSyncPolicy.ToWireAppearance(ThemeMode.Dark));
+        Assert.Equal(ThemeMode.System, SettingsSyncPolicy.FromWireAppearance(0));
+        Assert.Equal(ThemeMode.Light, SettingsSyncPolicy.FromWireAppearance(1));
+        Assert.Equal(ThemeMode.Dark, SettingsSyncPolicy.FromWireAppearance(2));
+        Assert.Equal(1, SettingsSyncPolicy.LineHeightIndex(205));
+        Assert.Equal(2, SettingsSyncPolicy.LineHeightIndex(239));
+    }
 }
 
 public class BookmarkSyncTests
@@ -713,13 +786,14 @@ public class BookmarkSyncTests
     private static string TempStore() =>
         Path.Combine(Path.GetTempPath(), "zhuo-tests", Guid.NewGuid() + ".json");
 
+    private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
     [Fact]
     public void Payload_contains_folders_items_and_tombstones()
     {
         var store = new BookmarkStore(TempStore());
         var folder = store.CreateFolder("工作")!;
         store.Add("https://example.com", "Example", folder.Id, favorite: true);
-        store.Remove("https://removed.test/");
         store.Add("https://removed.test/", "Removed");
         store.Remove("https://removed.test/");
 
@@ -732,12 +806,66 @@ public class BookmarkSyncTests
     }
 
     [Fact]
+    public void Payload_round_trips_every_cross_platform_field()
+    {
+        var store = new BookmarkStore(TempStore());
+        var folder = store.CreateFolder("稍后阅读")!;
+        folder.IconName = "book.closed.fill";
+        folder.IsPinnedToStartPage = false;
+        var bookmark = store.Add("https://example.com/article", "Long form title", folder.Id, favorite: true)!;
+        bookmark.ShortTitle = "长文";
+        bookmark.IsRead = false;
+        bookmark.Tags = new List<string> { "reading", "tech" };
+        bookmark.ColorHex = "#A1B2C3";
+        bookmark.IconLetter = "长";
+        bookmark.SortOrder = 7;
+
+        var payload = BookmarkSyncPolicy.BuildPayload(store);
+        var folders = (List<object>)payload["folders"]!;
+        var folderWire = (Dictionary<string, object?>)folders[0];
+        Assert.Equal("book.closed.fill", folderWire["iconName"]);
+        Assert.Equal(false, folderWire["isPinnedToStartPage"]);
+        Assert.Equal(0, folderWire["sortOrder"]);
+
+        var items = (List<object>)payload["items"]!;
+        var item = (Dictionary<string, object?>)items[0];
+        Assert.Equal("长文", item["shortTitle"]);
+        Assert.Equal(false, item["isRead"]);
+        Assert.Equal(new[] { "reading", "tech" }, (string[])item["tags"]!);
+        Assert.Equal("#A1B2C3", item["colorHex"]);
+        Assert.Equal("长", item["iconLetter"]);
+        Assert.Equal(7, item["sortOrder"]);
+        Assert.Equal(true, item["isPinnedToStartPage"]);
+        Assert.Equal(folder.Id, item["folderId"]);
+    }
+
+    [Fact]
+    public void Remote_millisecond_timestamps_survive_the_local_round_trip()
+    {
+        var store = new BookmarkStore(TempStore());
+        var remote = """
+            {"items":[{"id":"b1","url":"https://remote.test/","title":"Remote",
+                       "createdAt":1700000000123,"updatedAt":1700000000789}]}
+            """;
+        Assert.True(BookmarkSyncPolicy.MergeRemote(store, remote));
+        var stored = store.Find("https://remote.test/")!;
+        Assert.Equal(1_700_000_000_123, stored.AddedAtMs);
+        Assert.Equal(1_700_000_000_789, stored.UpdatedAtMs);
+
+        var payload = BookmarkSyncPolicy.BuildPayload(store);
+        var item = (Dictionary<string, object?>)((List<object>)payload["items"]!)[0];
+        Assert.Equal(1_700_000_000_123, item["createdAt"]);
+        Assert.Equal(1_700_000_000_789, item["updatedAt"]);
+    }
+
+    [Fact]
     public void Merge_adds_remote_entries_and_applies_tombstones()
     {
         var store = new BookmarkStore(TempStore());
         store.Add("https://old.test/", "Old");
         store.Add("https://local-newer.test/", "Local newer");
-        store.Find("https://local-newer.test/")!.UpdatedAtUnix = 1_800_000_000;
+        var now = Now();
+        store.Find("https://local-newer.test/")!.UpdatedAtMs = now + 60_000;
 
         var remote = """
             {
@@ -748,9 +876,9 @@ public class BookmarkSyncTests
                 {"id":"b2","url":"https://local-newer.test/","title":"Remote older",
                  "createdAt":1600000000000,"updatedAt":1600000000000}
               ],
-              "tombstones": [{"id":"old","url":"https://old.test/","isFolder":false,"deletedAt":1700000000000}]
+              "tombstones": [{"id":"old","url":"https://old.test/","isFolder":false,"deletedAt":__NOW__}]
             }
-            """;
+            """.Replace("__NOW__", now.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
 
         Assert.True(BookmarkSyncPolicy.MergeRemote(store, remote));
         Assert.Null(store.Find("https://old.test/"));
@@ -768,13 +896,69 @@ public class BookmarkSyncTests
         store.Add("https://inside.test/", "Inside", folder.Id);
 
         var remote = """
-            {"tombstones":[{"id":"__ID__","isFolder":true,"deletedAt":1700000000000}]}
-            """.Replace("__ID__", folder.Id, StringComparison.Ordinal);
+            {"tombstones":[{"id":"__ID__","isFolder":true,"deletedAt":__NOW__}]}
+            """.Replace("__ID__", folder.Id, StringComparison.Ordinal)
+               .Replace("__NOW__", Now().ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         BookmarkSyncPolicy.MergeRemote(store, remote);
 
         Assert.Null(store.FindFolder(folder.Id));
         Assert.Equal(string.Empty, store.Find("https://inside.test/")!.FolderId);
     }
+
+    [Fact]
+    public void Tombstone_older_than_the_item_does_not_delete_it()
+    {
+        var store = new BookmarkStore(TempStore());
+        var bookmark = store.Add("https://recreated.test/", "Recreated")!;
+        bookmark.UpdatedAtMs = Now();
+
+        var remote = """
+            {"tombstones":[{"id":"__ID__","url":"https://recreated.test/","isFolder":false,"deletedAt":__OLD__}]}
+            """.Replace("__ID__", bookmark.Id, StringComparison.Ordinal)
+               .Replace("__OLD__", (bookmark.UpdatedAtMs - 60_000).ToString(CultureInfo.InvariantCulture),
+                        StringComparison.Ordinal);
+
+        BookmarkSyncPolicy.MergeRemote(store, remote);
+        Assert.NotNull(store.Find("https://recreated.test/"));
+    }
+
+    [Fact]
+    public void Local_edits_stay_dirty_until_the_scope_push_is_acknowledged()
+    {
+        var path = TempStore();
+        var store = new BookmarkStore(path);
+        Assert.False(store.IsDirty);
+        var bookmark = store.Add("https://dirty.test/", "Dirty")!;
+        Assert.True(store.IsDirty);
+
+        // The flag survives a restart so an edit made before the first sync is still pushed.
+        store.Save();
+        Assert.True(BookmarkStore.Load(path).IsDirty);
+
+        store.MarkSynced();
+        store.Save();
+        Assert.False(BookmarkStore.Load(path).IsDirty);
+        Assert.Equal("Dirty", bookmark.Title);
+    }
+
+    [Fact]
+    public void Legacy_second_timestamps_are_migrated_on_load()
+    {
+        var path = TempStore();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, """
+            {"version":3,"folders":[],"entries":[
+              {"id":"b1","url":"https://legacy.test/","title":"Legacy",
+               "addedAtUnix":1700000000,"updatedAtUnix":1700000100}],
+             "tombstones":[]}
+            """);
+
+        var store = BookmarkStore.Load(path);
+        var bookmark = store.Find("https://legacy.test/")!;
+        Assert.Equal(1_700_000_000_000, bookmark.AddedAtMs);
+        Assert.Equal(1_700_000_100_000, bookmark.UpdatedAtMs);
+    }
+
 }
 
 public class OmniboxRankingTests

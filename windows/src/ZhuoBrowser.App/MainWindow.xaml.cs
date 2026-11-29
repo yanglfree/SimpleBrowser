@@ -2465,11 +2465,25 @@ public partial class MainWindow : Window
 
         try
         {
+            var hadLocalChanges = _shell.BookmarksDirty;
             var (remote, pullError) = await _account.PullBookmarksAsync();
             var baseVersion = remote?.Version ?? 0;
             if (remote is not null && remote.PayloadJson.Length > 0)
             {
                 _shell.MergeRemoteBookmarks(remote.PayloadJson);
+            }
+
+            // A device with nothing local to contribute must not rewrite the shared document; an
+            // unconditional push is what let a stale Windows view clobber newer remote state. The
+            // pulled version still has to be acknowledged, otherwise every later edit would retry
+            // from a base the server already moved past.
+            if (!hadLocalChanges)
+            {
+                _shell.MarkBookmarksSynced(baseVersion);
+                AccountBookmarkStatus.Text = remote?.PayloadJson.Length > 0
+                    ? "书签同步：已是最新"
+                    : pullError is null ? "书签同步：已是最新" : "书签同步：" + pullError;
+                return;
             }
 
             var payload = _shell.BuildBookmarksSyncPayload();
@@ -2661,6 +2675,13 @@ public partial class MainWindow : Window
             await SyncExtensionsAsync();
             AccountMessage.Text = "正在同步设置…";
             var (remote, pullError) = await _account.PullSettingsAsync();
+            if (remote is not null && remote.PayloadJson.Length > 0)
+            {
+                // Remember the pulled document (even when it is older) so the push below keeps the
+                // fields this shell does not model.
+                _shell.RememberRemoteSettingsPayload(remote.PayloadJson, remote.UpdatedAtMs, remote.Version);
+            }
+
             if (remote is not null &&
                 remote.PayloadJson.Length > 0 &&
                 remote.UpdatedAtMs > _shell.Settings.UpdatedAtMs)
@@ -2681,6 +2702,12 @@ public partial class MainWindow : Window
                 payload, _shell.Settings.SyncedSettingsVersion);
             if (pushed.Conflict is { } conflict)
             {
+                if (conflict.PayloadJson.Length > 0)
+                {
+                    _shell.RememberRemoteSettingsPayload(
+                        conflict.PayloadJson, conflict.UpdatedAtMs, conflict.Version);
+                }
+
                 if (conflict.PayloadJson.Length > 0 &&
                     conflict.UpdatedAtMs > _shell.Settings.UpdatedAtMs)
                 {
