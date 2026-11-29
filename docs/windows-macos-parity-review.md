@@ -28,6 +28,48 @@ Target audience: Engineering agents tasked with bringing `windows/` (`WPF + WebV
 
 ---
 
+## 0. Remediation Status (`2026-11-29`, after `ce44ee1..c584dd4`)
+
+**Batches A and B are closed** (18/18 confirmed defects). The feature batches (C–G) are untouched.
+
+| Item | Status | Where |
+|---|---|---|
+| `B01` bookmark sync data loss | **Fixed** — UTC-millisecond records with a legacy-key migration, every `SyncBookmarkItem`/`SyncBookmarkFolder` field round-trips, tombstone-vs-newer-item semantics match `mergeBookmarkSync`, and a persisted dirty flag suppresses pushes with no local diff | `windows/src/ZhuoBrowser.Core/Storage/BookmarkStore.cs`, `Policy/BookmarkSyncPolicy.cs` |
+| `B02` settings sync wipe + stale chrome | **Fixed** — pushes overlay the canonical keys onto the last pulled document (persisted at `state/settings-sync-base.json`), `appearance`/`reader*`/`searchSuggestionsEnabled` are mapped both ways, and a merge re-applies theme, tracking prevention and color scheme immediately | `Policy/SettingsSyncPolicy.cs`, `Policy/SettingsSyncBaseDocument.cs` |
+| `B03` allowlist keyed on the ad host | **Fixed** — the decision uses the tab's top-level host (popup: its own document URL) for both interception and cosmetic cleanup | `Blocking/BlockingPolicy.cs` |
+| `B04` document exemption / `200 OK` / counters | **Fixed** — only a main-frame document (`Sec-Fetch-Dest`) is exempt, blocked subresources answer `403`, per-page counts reset on main-frame navigation with a separate session total | `Blocking/BlockingPolicy.cs`, `Blocking/BlockedTally` |
+| `B05` private-tab leaks | **Fixed** — private downloads never reach `downloads.json`, InPrivate extensions use their own profile key and require `AllowInPrivate`, `ActiveIndex` is computed on the filtered list | `App/BrowserShell.cs`, `App/BrowserTab.cs` |
+| `B06` popup topmost / DPI | **Fixed** — popups reposition on move/resize/DPI, suspend on deactivate/minimize and restore on activate; the suggestion surface follows the address capsule | `App/MainWindow.xaml(.cs)` |
+| `B07` shortcuts swallowed by WebView2 | **Fixed** — one `HandleBrowserShortcut` table shared by the window and the wrapper-forwarded view `PreviewKeyDown` | `App/MainWindow.xaml.cs`, `App/BrowserShell.cs` |
+| `B08` updater / missing runtime | **Partially fixed** — the runtime precheck (with the official Evergreen link) and guarded view creation are in; the installer, version unification, `Mandatory` and non-modal badge remain in Batch G | `App/App.xaml.cs`, `App/MainWindow.xaml.cs`, `App/BrowserShell.cs` |
+| `B09` context-menu “收藏此页” | **Fixed** — saves the page and opens the star popover | `App/BrowserShell.cs`, `App/MainWindow.xaml.cs` |
+| `B10` start page bugs | **Fixed** — manual add-bookmark dialog, real solid background, reachable history fallback, pinned Bing date, custom wallpaper copied into the state folder | `App/StartPage.xaml.cs`, `App/BookmarkEditDialog.xaml(.cs)`, `App/MainWindow.xaml.cs` |
+| `B11` split-view dispose leak | **Fixed** — detaches from whichever host owns the view | `App/BrowserShell.cs` |
+| `B12` dead policies | **Fixed** — restore/stale/refresh wired with no duplicate history on wake, `back` wakes instead of resetting, tile reorder exposed in the tile context menus, default-browser report checks the recorded command and `UserChoice` | `App/BrowserShell.cs`, `App/StartPage.xaml.cs`, `Core/Policy/DefaultBrowserPolicy.cs`, `App/DefaultBrowserService.cs` |
+| `B13` profile deletion / clear-data | **Fixed** — tabs close and the partition is deleted, every known profile is cleared (temporary controller when none is live), DOM storage/IndexedDB/service workers included, honest copy | `App/BrowserShell.cs`, `App/MainWindow.xaml` |
+| `B14` download lifecycle | **Fixed** — remove cancels the transfer, dangerous types confirm before writing, aborted-download tabs close | `App/BrowserShell.cs`, `Core/Models/DownloadModels.cs` |
+| `B15` HTTPS-first cert downgrade | **Fixed** — fallback limited to `SecureConnectionFault` connection/protocol faults | `Core/Policy/SecurityPolicy.cs`, `App/BrowserShell.cs` |
+| `B16` popup / OAuth handling | **Fixed** — blank targets, `OAuthPolicy` port (geometry, chrome hints, identity hosts, OIDC paths), `left`/`top`, popup permissions through the per-site store, nested popups, system-scheme hand-off | `Core/Policy/OAuthPolicy.cs`, `App/BrowserShell.cs`, `App/WebPopupWindow.cs` |
+| `B17` omnibox UX / Baidu host | **Partially fixed** — Baidu uses the desktop host; the ghost-completion/IME/Enter work remains (Batch F) | `Core/Policy/UrlPolicy.cs` |
+| `B18` CLI / HTML5 fullscreen | **Fixed** — every target opens, restored sessions are preserved, `--private`, `zhuo://` routing, Esc leaves page fullscreen first | `App/App.xaml.cs`, `App/MainWindow.xaml.cs`, `Core/Policy/InternalRoutePolicy.cs` |
+
+**Verification performed here**: `dotnet test windows/tests/ZhuoBrowser.Core.Tests` — 235 tests pass
+(the suite now runs deterministically on a non-Windows host, so it can gate CI), and
+`dotnet build windows/src/ZhuoBrowser.App -p:EnableWindowsTargeting=true` compiles the whole WPF
+project (XAML included) with 0 warnings / 0 errors on macOS. What that still cannot prove is runtime
+behaviour: **the `ZhuoBrowser.App` changes need `windows/build.ps1` + `ZhuoBrowser.exe --smoke` on a
+Windows machine before they are called verified** — in particular the popup/DPI tracking, the
+accelerator-key forwarding, the nested-popup hand-off, the start-page wallpaper re-encode and the
+WebView2 runtime precheck.
+
+**Not started**: Batches C–G (`M01`–`M07`), i.e. built-in extensions and the pinned toolbar strip,
+the `GM_*` runtime, the account centre and OAuth, the credential vault, `TrySuspendAsync` freezing,
+the dual-pane bookmark manager, the installer/deep links, telemetry, `win-arm64` and the CI job.
+Two smaller `B` leftovers are folded into those batches: the rest of `B17` (ghost completion, IME
+guard) and the installer half of `B08`.
+
+---
+
 ## 1. Windows Parity & Windows-Ahead Capabilities (Preserve — Do Not Regress)
 
 Do **not** rewrite or remove these working Windows features while closing gaps; fix only the specific defects noted in Section 2.

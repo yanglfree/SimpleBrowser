@@ -39,6 +39,8 @@ Requirements: .NET 9 SDK to build, Windows 10 1903+ and the WebView2 runtime to 
 ```powershell
 cd windows\tests\ZhuoBrowser.Core.Tests; dotnet test          # policies, stores, ranking, sessions
 ZhuoBrowser.exe --smoke                                      # drives the real window
+# compile the WPF shell from any host (no Windows needed, no runtime behaviour):
+dotnet build windows/src/ZhuoBrowser.App -p:EnableWindowsTargeting=true
 # optional: run the account sync against a real local Worker (wrangler dev, see docs/extension-sync.md)
 $env:ZHUO_LOCAL_WORKER_URL = 'http://127.0.0.1:8787'; ZhuoBrowser.exe --smoke
 ```
@@ -75,35 +77,39 @@ recreated on launch, so it never reads or writes the real `%LOCALAPPDATA%\ZhuoBr
 | Area | Behaviour |
 |---|---|
 | Tabs | Drag reorder, pin/unpin with pinned-first ordering, mute, duplicate, close others/right, middle-click close, reopen closed (`Ctrl+Shift+T`, persisted across launches), favicon/monogram tiles, frozen/stale/private badges, per-tab WebView2 profile. Double-click the empty tab strip opens a tab; double-click a tab toggles maximize |
-| Private tabs | WebView2 InPrivate profile; history, session, permission, bookmark and download decisions are not written for private tabs |
-| Profiles | Up to 8 named profiles, each a separate WebView2 cookie/cache/login partition; switching affects new tabs, and the selected profile is persisted per tab. Bookmarks/history stay shared |
-| Account & sync | Email/password + email OTP login against the shared auth service, DPAPI-protected token, account status in Settings, manual/startup sync of the cross-client **settings** and **bookmarks** scopes (bookmarks use the v3 folders/items/tombstones payload with newest-wins merge) |
-| Extensions | Chrome-parity extension manager (`Ctrl+Shift+E`, or the toolbar puzzle button which dots when another device has records waiting): MV2/MV3 manifest parsing, unpacked folders, `.zip`/`.crx` packages unpacked into a managed folder, Tampermonkey/Greasemonkey `.user.js` import (metadata → MV3 content script, same canonical id as macOS), one-click import of extensions already installed in Chrome/Edge/Chromium (newest applied version per store id, already-installed ones skipped), canonical Chrome-style ids + cross-device fingerprints, per-profile WebView2 install, enable/disable, reload, remove (with sync tombstones), permission and site-access disclosure, and “来自其他设备” rows for records synced from macOS. Enabled state and user choices sync through the account (`extensions` scope) |
+| Private tabs | WebView2 InPrivate profile; history, session, permission, bookmark and download decisions are not written for private tabs (a private download stays a session-only row), and only extensions that opt into private browsing are registered there |
+| Profiles | Up to 8 named profiles, each a separate WebView2 cookie/cache/login partition; switching affects new tabs, and the selected profile is persisted per tab. Removing a profile closes its tabs and deletes its WebView2 partition. Bookmarks/history stay shared |
+| Account & sync | Email/password + email OTP login against the shared auth service, DPAPI-protected token, account status in Settings, manual/startup sync of the cross-client **settings**, **bookmarks** and **extensions** scopes. Bookmarks use the v3 folders/items/tombstones payload with newest-wins merge and UTC-millisecond timestamps, round-tripping every field of the shared record (read state, tags, short title, icon, colour, sort order) even where this shell has no UI for it; settings push overlays this shell's keys onto the document last pulled, so macOS/Harmony-only fields are preserved, and a merged document is applied to the live chrome immediately. A push only happens when there are local edits |
+| Extensions | Chrome-parity extension manager (`Ctrl+Shift+E`, or the toolbar puzzle button which dots when another device has records waiting): MV2/MV3 manifest parsing, unpacked folders, `.zip`/`.crx` packages unpacked into a managed folder, Tampermonkey/Greasemonkey `.user.js` import (metadata → MV3 content script, same canonical id as macOS), one-click import of extensions already installed in Chrome/Edge/Chromium (newest applied version per store id, already-installed ones skipped), canonical Chrome-style ids + cross-device fingerprints, WebView2 install, enable/disable, reload, remove (with sync tombstones), permission and site-access disclosure, and “来自其他设备” rows for records synced from macOS. Enabled state and user choices sync through the account (`extensions` scope). WebView2 loads extensions process-wide, so the manager says so instead of claiming per-profile isolation |
 | Sidebar | Docked 304 px pane (not an overlay) with bookmarks / reading list / history, search, open-in-current or new tab, and a jump to the full manager. `Ctrl+Shift+B` |
 | Split view | Two independent WebView panes, each with its own tab, start page, crash state and toolbar target; draggable divider, active-pane underline, pane badges in the tab strip, `Ctrl+Shift+D`, persisted in the session. Both pane tabs are protected from memory-saver eviction |
-| Start page | Native WPF page (`browser://home`) matching the macOS layout: full-bleed wallpaper (custom/accent/Bing) with scrim, centered Z mark + “Zhuo浏览器” brand, large search, a **个人收藏** grid of bookmark **and folder tiles** (folder count badge), add/bookmark-folder/manage action pills, and a bottom residency pill. Quick-site tiles fill the grid only when no favorites exist and stay addable/editable in place |
+| Start page | Native WPF page (`browser://home`) matching the macOS layout: full-bleed wallpaper (solid/accent/custom/Bing) with scrim, centered Z mark + “Zhuo浏览器” brand, large search, a **个人收藏** grid of bookmark **and folder tiles** (folder count badge), add/bookmark-folder/manage action pills, and a bottom residency pill. Quick-site tiles fill the grid only when no favorites exist and stay addable/editable/reorderable in place. A custom wallpaper is copied into the state folder (long edge capped) instead of referencing the original path, a pinned Bing archive date is respected on launch, and “+ 添加书签” can save a typed URL from the start page |
 | Reading list | Captures `article-capture.js` output into an offline HTML page (CSP, reader typography; text is offline, images keep their source URLs), lists unread/read articles, opens offline, marks read, deletes files, bounded to 200 entries |
 | Address bar | URL/search resolution from `UrlPolicy`, frecency-ranked history/bookmark suggestions, inline ghost completion (`→`/`Tab`), `Shift+Delete` removes a history row, HTTPS-first |
-| Blocking | Same 50k-rule `android-network.json` table as Android, host-suffix + path matching; document requests are never blocked; exact-host allow list; optional cosmetic cleanup |
-| Security | WebView2 tracking prevention (off/basic/balanced/strict), Do-Not-Track + Sec-GPC request headers, HTTPS-first with a one-shot HTTP fallback, clear-on-exit, WebView2 form autofill/password save |
+| Blocking | Same 50k-rule `android-network.json` table as Android, host-suffix + path matching; only top-level document navigations are exempt (ad iframes are blocked), blocked subresources answer `403 Forbidden` instead of an empty `200`, the exact-host allow list is keyed on the page host, and per-page blocked counts reset on navigation while the session total keeps counting |
+| Security | WebView2 tracking prevention (off/basic/balanced/strict), Do-Not-Track + Sec-GPC request headers, HTTPS-first with a one-shot HTTP fallback that never applies to certificate failures, clear-on-exit (every profile the session knows, including DOM storage/IndexedDB/service workers), WebView2 form autofill/password save, and a confirmation before writing executable/script/disk-image downloads |
 | Zoom | Per-site zoom (`Ctrl++` / `Ctrl+-` / `Ctrl+0`), remembered by host, reset per site |
 | Reader | Shared `reader-extraction-core.js` + reader typography (paper/font size/line height) |
 | Find | WebView2 native find with match counter and case-sensitivity toggle |
-| Downloads | Persistent records, progress, pause/resume/cancel, open/reveal file, clear finished, toolbar badge |
+| Downloads | Persistent records (never for private tabs), progress, pause/resume/cancel, remove-cancels-the-transfer, open/reveal file, clear finished, toolbar badge, and a `target=_blank` download no longer leaves an empty tab behind |
 | Bookmarks | One level of folders, drag-free move via editor, new-tab favorites (`IsFavorite`), star editor popover, library search + folder filter |
 | History | Search, date grouping, per-row delete, clear-all |
 | Persistence | Settings, session (private excluded; pinned/zoom/scroll/mute/reader included), closed-tab list, history, bookmarks, downloads as JSON in `%LOCALAPPDATA%` |
 | Memory | **All tabs resident by default**; opt-in memory saver freezes LRU background tabs to a 1–8 budget and restores scroll on wake; a critical system-memory signal is the only automatic exception |
 | Permissions | Camera/microphone/location/notifications/clipboard prompt before WebView2's, remembered per origin, never persisted for private tabs |
-| Popups | `window.open` with size/position features becomes a real popup window that shares the profile and keeps `window.opener` (OAuth/share); plain `target=_blank` links open as tabs |
+| Popups | `window.open` becomes a real popup window that shares the profile and keeps `window.opener`: it is used for explicit geometry, chrome hints, blank targets (`window.open("")`) and authentication destinations (the macOS `OAuthPolicy` rule set), honours `left`/`top`, routes permission prompts through the per-site store, and lets a popup open a nested popup. Non-web schemes (`mailto:`, `ms-settings:`) go to the system; plain `target=_blank` links open as tabs |
 | Theme | Light by default, plus dark and follow-system in Settings → 外观 (the section leads the panel); live switching repaints chrome, the start page and the native title bar, and follow-system tracks desktop changes |
-| Shell integration | Single instance (second launch forwards its URL), fullscreen (`F11`), print (`Ctrl+P`), save page (`Ctrl+S`), custom page context menu, Bing daily wallpaper archive (fetch, download, pick from the last 8), HKCU default-browser registration + Windows Settings hand-off, configurable auto-update with SHA-256 verification |
+| Shell integration | Single instance (a second launch forwards every URL it was given), all command-line targets open without overwriting a restored session, `--private` opens them privately, `zhuo://`/`chrome://` destinations are routed to settings/extensions/downloads/library, fullscreen (`F11`, with Esc leaving an HTML5 fullscreen element first), print (`Ctrl+P`), save page (`Ctrl+S`), custom page context menu (including a working “收藏此页”), Bing wallpaper archive, HKCU default-browser registration that verifies the recorded command and the Windows `UserChoice` value, configurable auto-update with SHA-256 verification, and an explicit WebView2-runtime check with the official download link on machines that lack it |
 
-Not implemented yet (known limits, not a claimed full macOS port): Chromium Web Store/PWA install
-(the extension manager loads local `.zip`/`.crx`/unpacked extensions and `.user.js` scripts only),
-the per-extension “only on specific sites / on click” runtime grant (WebView2 runs extensions for the
-whole profile, and InPrivate tabs share it), the Pro article-bundle cloud sync, and a hosted Windows
-update feed (the updater itself is complete, but its manifest URL must be configured). Harmony's
+Not implemented yet (known limits, not a claimed full macOS port): the five curated built-in
+extensions and the pinned-extension toolbar strip with live `default_popup` flyouts, the `GM_*`
+UserScript runtime, Google/Apple OAuth and the dedicated account centre, the credential vault with
+Windows Hello AutoFill, `TrySuspendAsync` tab freezing, the dual-pane bookmark manager, the real
+installer/deep-link associations, telemetry, `win-arm64`, and a CI job for this project. Chromium
+Web Store/PWA install, the per-extension “only on specific sites / on click” runtime grant
+(WebView2 runs extensions process-wide), the Pro article-bundle cloud sync, and a hosted Windows
+update feed (the updater itself is complete, but its manifest URL must be configured) remain out of
+scope as before. `docs/windows-macos-parity-review.md` tracks the gap list item by item. Harmony's
 phone V1 matrix stays authoritative for phone features.
 
 ### Extension sync
