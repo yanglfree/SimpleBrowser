@@ -123,6 +123,34 @@ row, and installing the same extension here adopts its synced state. Removing an
 click (debounced), the scope is pulled when the window is activated and every five minutes
 (throttled), and the startup/manual syncs include it.
 
+### Publishing a build to the landing page
+
+Public downloads live on `browser.youdroid.top` (Worker `zhuoyue-browser-site`, config in
+`wrangler.jsonc`). Files under `web/` must stay below the Workers **25 MiB per-asset** limit, so
+desktop artifacts are streamed from the `zhuobrowser-desktop-artifacts` R2 bucket by
+`worker/site.js` under the same `/downloads/<file>` URL:
+
+```bash
+# 1. publish (self-contained win-x64; a Windows host can use build.ps1 instead)
+dotnet publish windows/src/ZhuoBrowser.App -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:DebugType=none -p:GenerateDocumentationFile=false \
+  -p:EnableWindowsTargeting=true -o windows/dist/ZhuoBrowser-win-x64
+(cd windows/dist && zip -r -X -q ZhuoBrowser-win-x64.zip ZhuoBrowser-win-x64)
+
+# 2. upload the package (the key is the public path, minus the leading slash)
+npx wrangler r2 object put \
+  "zhuobrowser-desktop-artifacts/downloads/ZhuoBrowser-1.0.0-win-x64.zip" \
+  --file windows/dist/ZhuoBrowser-win-x64.zip --content-type application/zip --remote
+
+# 3. deploy the page (update its size + SHA-256 rows first)
+npx wrangler deploy
+```
+
+`web/index.html` carries the package size, build number and SHA-256 in the disclosure block, so a
+new package means updating those values together with the artifact. The Windows build is not
+Authenticode-signed yet and the page says so (SmartScreen step); the macOS DMG is Developer ID
+signed and notarized.
+
 ### Auto-update feed
 
 The updater never trusts a URL alone: the manifest must carry a SHA-256 and the download is verified

@@ -816,6 +816,24 @@ code {
   padding-right: 0;
 }
 
+/* Windows beta channel: a full-width row under the three shipping channels, so it reads as a
+   separate (still evolving) channel instead of a fourth column. */
+.channel-col.channel-col-wide {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  padding: 28px 0 36px;
+  border-left: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.channel-col-wide .channel-action {
+  flex: 0 0 auto;
+  min-width: 280px;
+}
+
 .channel-label {
   display: block;
   margin-bottom: 10px;
@@ -1056,6 +1074,13 @@ code {
     padding: 28px 0;
     border-left: 0;
     border-top: 1px solid var(--rule);
+  }
+  .channel-col.channel-col-wide {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .channel-col-wide .channel-action {
+    min-width: 0;
   }
   .channel-col:first-child {
     border-top: 0;

@@ -23,7 +23,7 @@
       "@type": "SoftwareApplication",
       "name": "Zhuo浏览器 (Zhuo Browser)",
       "applicationCategory": "BrowserApplication",
-      "operatingSystem": "macOS 14.0+, HarmonyOS NEXT",
+      "operatingSystem": "macOS 14.0+, Windows 10 1903+, HarmonyOS NEXT",
       "softwareVersion": "1.0.0",
       "description": "Native macOS SwiftUI + WebKit and HarmonyOS NEXT browser built for extreme memory efficiency, zero-reload tab switching, network-layer content blocking, and system keychain integration.",
       "url": "https://browser.youdroid.top/",
@@ -79,7 +79,7 @@
             </svg>
             <span>下载 Mac 公证版 (.dmg)</span>
           </a>
-          <a class="text-action" href="#channels">全部渠道与鸿蒙版</a>
+          <a class="text-action" href="#channels">全部渠道 · 含 Windows 内测版</a>
         </div>
         <p class="hero-meta">v1.0.0 · Universal (Apple Silicon &amp; Intel) · 23.7 MB · 需 macOS 14.0+</p>
       </div>
@@ -510,7 +510,7 @@
       <div class="shell">
         <header class="chapter-header">
           <h2 id="channels-title">按你的设备与偏好获取</h2>
-          <p class="chapter-lead">macOS 提供官网公证独立版与官方商店沙盒版双渠道，移动端原生适配 HarmonyOS NEXT。</p>
+          <p class="chapter-lead">macOS 提供官网公证独立版与官方商店沙盒版双渠道，移动端原生适配 HarmonyOS NEXT，Windows 桌面版以免安装 ZIP 内测。</p>
         </header>
 
         <div class="channel-columns">
@@ -552,6 +552,19 @@
               <a class="btn-outline btn-block store-link" href="https://appgallery.huawei.com/app/detail?id=com.youdroid.browser&channelId=SHARE&source=appshare" target="_blank" rel="noopener noreferrer">在华为 AppGallery 获取</a>
             </div>
           </article>
+
+          <article class="channel-col channel-col-wide">
+            <div class="channel-head">
+              <span class="channel-label">Windows · 内测版</span>
+              <h3>Windows 桌面版（免安装 ZIP）</h3>
+              <p>
+                原生 WPF + WebView2 外壳，与 macOS 共享同一套注入脚本、拦截规则表与账号同步契约：常驻标签、阅读模式、离线稍后阅读、分屏、侧边栏、无痕标签与 Chrome MV3 扩展（含 <code>.user.js</code> 导入）。内测阶段以免安装压缩包分发，需 Windows 10 1903+ 与 WebView2 运行时（Windows 11 已内置）。
+              </p>
+            </div>
+            <div class="channel-action">
+              <a class="btn-outline btn-block" href="/downloads/ZhuoBrowser-1.0.0-win-x64.zip" download>下载 Windows 版 (.zip, 53.4 MB)</a>
+            </div>
+          </article>
         </div>
 
         <details class="spec-disclosure">
@@ -563,7 +576,7 @@
                 <dd><code>com.youdroid.zhuobrowser.mac</code></dd>
               </div>
               <div>
-                <dt>Developer Team</dt>
+                <dt>Developer Team (macOS)</dt>
                 <dd><code>Y4MB2B6UD3</code> (Developer ID Signed &amp; Notarized)</dd>
               </div>
               <div>
@@ -574,7 +587,24 @@
                 <dt>DMG SHA-256</dt>
                 <dd><code>cc9f79546bb454bf246060522de6102ade5e5bc3deee55b9f10fa6e1e2d3db82</code></dd>
               </div>
+              <div>
+                <dt>Windows 版本</dt>
+                <dd>v1.0.0 · build 2 · 免安装 ZIP · <code>win-x64</code>（自包含 .NET 9 + WebView2）</dd>
+              </div>
+              <div>
+                <dt>Windows 系统要求</dt>
+                <dd>Windows 10 1903+ / Windows 11 · 解压后运行 <code>ZhuoBrowser.exe</code></dd>
+              </div>
+              <div>
+                <dt>Windows ZIP SHA-256</dt>
+                <dd><code>f0a823de663af54febdb6fb6c717125038ef26b0c7e93ed0ae13be1bb937f938</code></dd>
+              </div>
             </dl>
+            <aside class="field-note field-note-review">
+              <p>
+                <strong>Windows 内测说明：</strong>本页的 Windows 包是免安装 ZIP，未使用 Authenticode 证书签名，首次运行时 Windows SmartScreen 可能提示「已保护你的电脑」，可选择「更多信息 → 仍要运行」。包内附 <code>README.txt</code> 说明数据目录、快捷键与扩展用法，并可用上方 SHA-256 校验下载完整性。
+              </p>
+            </aside>
             <aside class="field-note field-note-review">
               <p>
                 <strong>For Apple Review &amp; Users:</strong> Mac App Store build includes the 5 curated built-in extensions under full App Sandbox isolation; the notarized universal DMG above additionally enables loading unpacked Chrome MV3 extensions &amp; <code>.crx</code> / <code>.user.js</code> packages. No sign-in is required to use any core browsing feature.
@@ -596,6 +626,7 @@
       <div class="footer-links">
         <a href="#top">返回顶部</a>
         <a href="/downloads/ZhuoBrowser-1.0.0-mac-universal.dmg" download>下载 Mac 版 (.dmg)</a>
+        <a href="/downloads/ZhuoBrowser-1.0.0-win-x64.zip" download>下载 Windows 版 (.zip)</a>
         <a class="store-link" href="https://appgallery.huawei.com/app/detail?id=com.youdroid.browser&channelId=SHARE&source=appshare" target="_blank" rel="noopener noreferrer">华为 AppGallery</a>
         <a href="/terms.html">用户协议</a>
         <a href="/privacy.html">隐私政策</a>

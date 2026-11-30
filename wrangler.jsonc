@@ -1,11 +1,21 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "zhuoyue-browser-site",
+  "main": "worker/site.js",
   "compatibility_date": "2026-08-18",
   "assets": {
     "directory": "./web",
+    // Static assets stay the default response; the worker only intercepts /downloads/* that live
+    // in R2 (a self-contained Windows build is larger than the 25 MiB per-asset limit).
+    "binding": "ASSETS",
     "not_found_handling": "404-page"
   },
+  "r2_buckets": [
+    {
+      "binding": "ARTIFACTS",
+      "bucket_name": "zhuobrowser-desktop-artifacts"
+    }
+  ],
   "routes": [
     {
       "pattern": "browser.youdroid.top",
