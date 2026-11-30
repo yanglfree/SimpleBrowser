@@ -47,7 +47,8 @@ targets:
         DEVELOPMENT_TEAM: Y4MB2B6UD3
         CODE_SIGN_STYLE: Automatic
         MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        # Beta builds share the 1.0.0 marketing version; only this number moves.
+        CURRENT_PROJECT_VERSION: "2"
         ZHUO_DISTRIBUTION_CHANNEL: dmg
         GENERATE_INFOPLIST_FILE: false
         INFOPLIST_FILE: ZhuoBrowserMac/Info.plist
