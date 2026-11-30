@@ -1,6 +1,7 @@
 .DS_Store
 xcuserdata/
 DerivedData/
+.build/
 build/
 *.xcuserstate
 ZhuoBrowserMac.xcodeproj/

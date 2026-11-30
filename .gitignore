@@ -44,6 +44,9 @@ android/local.properties
 android/.idea/
 .wrangler/
 /web/downloads/*.dmg
+# Desktop artifacts larger than the Workers 25 MiB asset limit live in R2 and are streamed by
+# worker/site.js; never commit a downloaded package here.
+/web/downloads/*.zip
 
 
 # Local Kotlin compiler cache (Android builds regenerate it).
