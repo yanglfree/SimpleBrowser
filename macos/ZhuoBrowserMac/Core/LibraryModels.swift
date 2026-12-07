@@ -580,6 +580,30 @@ public enum LibraryPolicy {
         bookmarks.filter { $0.folderID == folderID }
     }
 
+    // MARK: - Bookmark Star Behaviour
+
+    /// What the Omnibox bookmark star does for the active page.
+    public enum BookmarkStarAction: Equatable {
+        /// Not bookmarked yet: save it and show the folder editor.
+        case save
+        /// Already bookmarked: a second click must cancel, not save again.
+        case remove
+        /// The folder editor is open: this click only dismisses it, so a reader
+        /// closing the popover with the star never loses the bookmark.
+        case dismissEditor
+    }
+
+    /// The star is a toggle (as on iOS): one click saves, another cancels. The
+    /// folder editor therefore opens only while saving, and a click that closes
+    /// it is kept separate from the cancel gesture.
+    public static func bookmarkStarAction(
+        isBookmarked: Bool,
+        isEditorPresented: Bool
+    ) -> BookmarkStarAction {
+        if isEditorPresented { return .dismissEditor }
+        return isBookmarked ? .remove : .save
+    }
+
     // MARK: - Folder Management
 
     /// Creates a new bookmark folder if the name is non-empty and not already present.

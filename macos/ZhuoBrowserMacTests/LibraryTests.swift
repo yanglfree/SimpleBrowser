@@ -53,6 +53,45 @@ final class LibraryTests: XCTestCase {
         XCTAssertLessThanOrEqual(bookmarks.count, LibraryPolicy.maxBookmarkCount)
     }
 
+    // MARK: - Omnibox Star Behaviour
+
+    func testBookmarkStarSavesWhenMissingAndCancelsWhenSaved() {
+        // First click saves the page and opens the folder editor.
+        XCTAssertEqual(
+            LibraryPolicy.bookmarkStarAction(isBookmarked: false, isEditorPresented: false),
+            .save
+        )
+        // A second click on an already-saved page is the cancel gesture, not
+        // another save. Regression: the star used to always re-save.
+        XCTAssertEqual(
+            LibraryPolicy.bookmarkStarAction(isBookmarked: true, isEditorPresented: false),
+            .remove
+        )
+        // Closing the open editor with the star must not also cancel the bookmark.
+        XCTAssertEqual(
+            LibraryPolicy.bookmarkStarAction(isBookmarked: true, isEditorPresented: true),
+            .dismissEditor
+        )
+        XCTAssertEqual(
+            LibraryPolicy.bookmarkStarAction(isBookmarked: false, isEditorPresented: true),
+            .dismissEditor
+        )
+    }
+
+    @MainActor
+    func testSessionCancelsBookmarkForSavedPage() {
+        let session = BrowserSession()
+        let url = "https://cancel-star.example.com/post"
+        _ = session.addBookmark(url: url, title: "Cancel Star")
+        XCTAssertTrue(session.isBookmarked(url: url))
+
+        // The star's cancel branch.
+        session.removeBookmarkByUrl(url)
+
+        XCTAssertFalse(session.isBookmarked(url: url))
+        XCTAssertNil(session.bookmark(forURL: url))
+    }
+
     // MARK: - Bookmark Folders, Moving, Batch Operations, and Sorting Tests
 
     func testFolderCreationRenameReorderAndRemoval() {

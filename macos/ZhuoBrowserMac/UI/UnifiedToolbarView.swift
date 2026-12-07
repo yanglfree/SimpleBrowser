@@ -360,19 +360,26 @@ public struct UnifiedToolbarView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Bookmark star button with quick folder & edit popover
+            // Bookmark star: a toggle, matching the iOS page-actions star. Saving
+            // opens the folder editor; an already-saved page is cancelled right
+            // here, because a star that only ever saves reads as "cannot undo".
             if let tab = activeTab, !tab.isHome, !tab.url.isEmpty {
                 let isBookmarked = session.isBookmarked(url: tab.url)
-                Button(action: {
-                    _ = session.ensureActiveTabBookmarked()
-                    session.isShowingOmniboxBookmarkPopover = true
-                }) {
+                Button(action: { handleBookmarkStarClick() }) {
                     Image(systemName: isBookmarked ? "star.fill" : "star")
                         .font(.system(size: 12))
                         .foregroundColor(isBookmarked ? .yellow : .secondary)
                 }
                 .buttonStyle(.plain)
-                .help(isBookmarked ? "编辑此书签或修改所属分组 (Cmd+D)" : "添加到书签并选择分组 (Cmd+D)")
+                .help(isBookmarked ? "已收藏至书签 · 点击取消收藏 (右键编辑)" : "添加到书签并选择分组 (Cmd+D)")
+                .contextMenu {
+                    Button(isBookmarked ? "编辑书签..." : "添加到书签...") { presentBookmarkEditor() }
+                    if isBookmarked {
+                        Button("移除书签", role: .destructive) {
+                            session.removeBookmarkByUrl(tab.url)
+                        }
+                    }
+                }
                 .popover(
                     isPresented: $session.isShowingOmniboxBookmarkPopover,
                     attachmentAnchor: .rect(.bounds),
@@ -507,6 +514,28 @@ public struct UnifiedToolbarView: View {
         isOmniboxFocused = false
         session.submitOmniboxInput(rawInput)
         syncDisplayAddress()
+    }
+
+    private func handleBookmarkStarClick() {
+        guard let tab = activeTab, !tab.isHome, !tab.url.isEmpty else { return }
+        switch LibraryPolicy.bookmarkStarAction(
+            isBookmarked: session.isBookmarked(url: tab.url),
+            isEditorPresented: session.isShowingOmniboxBookmarkPopover
+        ) {
+        case .save:
+            presentBookmarkEditor()
+        case .remove:
+            session.removeBookmarkByUrl(tab.url)
+        case .dismissEditor:
+            // The click that closes the editor must not cancel the bookmark too.
+            break
+        }
+    }
+
+    /// Saves the page if needed, then opens the folder editor anchored to the star.
+    private func presentBookmarkEditor() {
+        _ = session.ensureActiveTabBookmarked()
+        session.isShowingOmniboxBookmarkPopover = true
     }
 
     private func openProfileWindow(_ id: UUID) {
