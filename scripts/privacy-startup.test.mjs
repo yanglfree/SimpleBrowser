@@ -36,6 +36,7 @@ function fixture(settings = {}) {
   page.isAcceptingPrivacyConsent = false;
   page.refreshSiteIcons = () => calls.push(['icons']);
   page.syncProEntitlement = async () => calls.push(['entitlement']);
+  page.refreshAccountAndSync = async () => calls.push(['account']);
   page.promptExpiredTabs = () => calls.push(['expired']);
   page.showToast = () => calls.push(['error']);
   page.viewModel = {
@@ -62,7 +63,7 @@ test('onboarding keeps external entry queued after acceptance', async () => {
   assert.equal(page.sheet, 0);
   assert.deepEqual(calls.map(call => call[0]), ['persist', 'telemetry', 'external', 'persist']);
   runTimers();
-  assert.deepEqual(calls.slice(-4).map(call => call[0]), ['icons', 'rules', 'entitlement', 'expired']);
+  assert.deepEqual(calls.slice(-5).map(call => call[0]), ['icons', 'rules', 'entitlement', 'account', 'expired']);
 });
 
 test('accepted returning users start services once with the stored telemetry choice', async () => {
@@ -70,9 +71,11 @@ test('accepted returning users start services once with the stored telemetry cho
   await page.acceptPrivacyConsent();
   page.resumeConsentedStartup();
   assert.equal(calls.filter(call => call[0] === 'entitlement').length, 0);
+  assert.equal(calls.filter(call => call[0] === 'account').length, 0);
   runTimers();
   assert.equal(page.sheet, 0);
   assert.equal(calls.filter(call => call[0] === 'entitlement').length, 1);
+  assert.equal(calls.filter(call => call[0] === 'account').length, 1);
   assert.equal(calls.filter(call => call[0] === 'external').length, 1);
   assert.deepEqual(calls.find(call => call[0] === 'telemetry'), ['telemetry', false]);
 });
@@ -101,4 +104,5 @@ test('duplicate acceptance waits for one persistence operation', async () => {
   runTimers();
   assert.equal(page.isAcceptingPrivacyConsent, false);
   assert.equal(calls.filter(call => call[0] === 'entitlement').length, 1);
+  assert.equal(calls.filter(call => call[0] === 'account').length, 1);
 });
