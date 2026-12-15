@@ -179,42 +179,42 @@ extension BrowserSession {
 
     func setSearchEngine(_ engine: SearchEngine) {
         settings.searchEngine = engine
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setCustomSearchTemplate(_ template: String) {
         settings.customSearchTemplate = BrowserSettings.normalizedSearchTemplate(template)
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setGesturesEnabled(_ enabled: Bool) {
         settings.gesturesEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setGestureActionsEnabled(_ enabled: Bool) {
         settings.gestureActionsEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setGestureTabSwitchEnabled(_ enabled: Bool) {
         settings.gestureTabSwitchEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setGestureBlockingEnabled(_ enabled: Bool) {
         settings.gestureBlockingEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setAutoHideToolbarEnabled(_ enabled: Bool) {
         settings.autoHideToolbarEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setTelemetryEnabled(_ enabled: Bool) {
         settings.telemetryEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
         TelemetryService.shared.syncConsent(
             consentAccepted: settings.privacyConsentAccepted,
             enabled: settings.telemetryEnabled
@@ -223,7 +223,7 @@ extension BrowserSession {
 
     func setSearchSuggestionsEnabled(_ enabled: Bool) {
         settings.searchSuggestionsEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func acceptPrivacyConsent() {
@@ -234,27 +234,40 @@ extension BrowserSession {
             enabled: settings.telemetryEnabled
         )
         refreshSiteIcons()
+        if canActivateConsentedServices {
+            Task { [weak self] in
+                await self?.activateConsentedServices()
+            }
+        }
     }
 
     func finishOnboarding() {
         settings.onboardingCompleted = true
         persistSettings()
         refreshHomeBackground()
+        guard canActivateConsentedServices else { return }
+        if settings.blockAds && RemoteRuleStore.shouldUpdate(lastUpdatedAt: settings.rulesLastUpdatedAt) {
+            updateRemoteRules(manual: false)
+        }
+        refreshSiteIcons()
+        Task { [weak self] in
+            await self?.pro.activate()
+        }
     }
 
     func setAppearance(_ appearance: AppearanceMode) {
         settings.appearance = appearance
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setQuickSitesEnabled(_ enabled: Bool) {
         settings.quickSitesEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setQuickSiteLimit(_ limit: Int) {
         settings.quickSiteLimit = BrowserSettings.clampedQuickSiteLimit(limit)
-        persistSettings()
+        persistSettings(markingUpdated: true)
         refreshSiteIcons()
     }
 
@@ -265,13 +278,13 @@ extension BrowserSession {
             settings.homeBackgroundEnabled = true
             settings.homeBackgroundStyle = style.isBuiltIn ? .forest : style
         }
-        persistSettings()
+        persistSettings(markingUpdated: true)
         refreshHomeBackground()
     }
 
     func setHomeBackgroundEnabled(_ enabled: Bool) {
         settings.homeBackgroundEnabled = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
         refreshHomeBackground()
     }
 
@@ -279,7 +292,7 @@ extension BrowserSession {
         settings.homePortraitPreset = preset
         settings.homeBackgroundEnabled = true
         settings.homeBackgroundStyle = .forest
-        persistSettings()
+        persistSettings(markingUpdated: true)
         refreshHomeBackground()
     }
 
@@ -287,7 +300,7 @@ extension BrowserSession {
         settings.homeLandscapePreset = preset
         settings.homeBackgroundEnabled = true
         settings.homeBackgroundStyle = .forest
-        persistSettings()
+        persistSettings(markingUpdated: true)
         refreshHomeBackground()
     }
 
@@ -299,7 +312,7 @@ extension BrowserSession {
             homeBackgroundImage = UIImage(data: normalized)
             settings.homeBackgroundEnabled = true
             settings.homeBackgroundStyle = .custom
-            persistSettings()
+            persistSettings(markingUpdated: true)
         } catch {
             flash("无法使用这张图片")
         }
@@ -341,7 +354,7 @@ extension BrowserSession {
 
     func setTabExpiry(_ expiry: TabExpiry) {
         settings.tabExpiry = expiry
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setHistoryRetention(_ retention: HistoryRetention) {
@@ -350,47 +363,47 @@ extension BrowserSession {
             history,
             retentionDays: retention.rawValue
         )
-        persistSettings()
+        persistSettings(markingUpdated: true)
         persistLibrary()
     }
 
     func setLiveWebViewLimit(_ limit: Int) {
         settings.liveWebViewLimit = BrowserSettings.clampedLiveWebViewLimit(limit)
         trimLive()
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setTabSoftLimit(_ limit: Int) {
         settings.tabSoftLimit = BrowserSettings.clampedTabSoftLimit(limit)
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func setDownloadConcurrency(_ limit: Int) {
         settings.downloadConcurrency = BrowserSettings.clampedDownloadConcurrency(limit)
-        persistDownloadSettings()
+        persistDownloadSettings(markingUpdated: true)
     }
 
     func setLargeDownloadThresholdMB(_ threshold: Int) {
         settings.largeDownloadThresholdMB = BrowserSettings.clampedLargeDownloadThresholdMB(threshold)
-        persistDownloadSettings()
+        persistDownloadSettings(markingUpdated: true)
     }
 
     func setWifiOnlyDownloads(_ enabled: Bool) {
         settings.wifiOnlyDownloads = enabled
-        persistDownloadSettings()
+        persistDownloadSettings(markingUpdated: true)
     }
 
     func setDownloadNotificationsEnabled(_ enabled: Bool) {
         guard enabled else {
             settings.downloadNotificationsEnabled = false
-            persistDownloadSettings()
+            persistDownloadSettings(markingUpdated: true)
             return
         }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.settings.downloadNotificationsEnabled = granted
-                self.persistDownloadSettings()
+                self.persistDownloadSettings(markingUpdated: true)
                 if !granted {
                     self.flash("未获得通知权限")
                 }
@@ -400,16 +413,16 @@ extension BrowserSession {
 
     func setClearCookiesOnTabClose(_ enabled: Bool) {
         settings.clearCookiesOnTabClose = enabled
-        persistSettings()
+        persistSettings(markingUpdated: true)
     }
 
     func retryDownload(_ id: String) {
         downloads.retry(id, using: activeController?.webView)
     }
 
-    func persistDownloadSettings() {
+    func persistDownloadSettings(markingUpdated: Bool = false) {
         downloads.configure(settings: settings)
-        persistSettings()
+        persistSettings(markingUpdated: markingUpdated)
     }
 
     @discardableResult
@@ -601,17 +614,17 @@ extension BrowserSession {
 
         Task { @MainActor [weak self, weak webView] in
             guard let self, let webView else { return }
+            let awaiter = ImportNavigationAwaiter()
             defer {
+                webView.navigationDelegate = nil
                 self.importWebViews.removeValue(forKey: token)
             }
 
             let request = URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 20)
-            _ = webView.load(request)
-
             do {
-                try? await Task.sleep(nanoseconds: 800_000_000)
+                try await awaiter.load(request, in: webView, timeoutSeconds: 20)
                 let snapshot = try await ArticleCapture.captureWithRetries(from: webView, timeoutSeconds: 15)
-                let saved = try await self.articles.save(snapshot)
+                let saved = try await self.articles.save(snapshot, replacingID: existingArticleID)
                 self.pendingArticleSelectionID = saved.id
                 let suffix = saved.quality == .partial ? "，部分图片未保存" : ""
                 self.flash("已保存离线文章\(suffix)")
@@ -621,7 +634,7 @@ extension BrowserSession {
                    existing.quality != .failed, self.articles.hasContent(for: existing) {
                     self.flash("重试失败，已保留原文章")
                 } else {
-                    let failureKind: ArticleSaveFailure = (error as? ArticleCaptureError)?.failureKind ?? .extractionUnavailable
+                    let failureKind = ArticleImportFailurePolicy.classify(error)
                     _ = try? await self.articles.saveFailure(
                         id: existingArticleID,
                         url: urlString,
@@ -633,6 +646,13 @@ extension BrowserSession {
                 }
             }
         }
+    }
+
+    var isCapturingArticle: Bool {
+        guard let url = activeTab?.url, !url.isEmpty else {
+            return false
+        }
+        return articles.capturingURLs.contains(url)
     }
 
     func captureArticle(tabID: String) {
@@ -647,6 +667,9 @@ extension BrowserSession {
             return
         }
         if URLPolicy.isHomeURL(tab.url) {
+            return
+        }
+        guard !articles.capturingURLs.contains(tab.url) else {
             return
         }
         guard let webView = controllers[tabID]?.webView else {
@@ -671,7 +694,7 @@ extension BrowserSession {
                 let suffix = article.quality == .partial ? "，部分图片未保存" : ""
                 self.flash("已保存离线文章\(suffix)")
             } catch {
-                let failureKind: ArticleSaveFailure = (error as? ArticleCaptureError)?.failureKind ?? .extractionUnavailable
+                let failureKind = ArticleImportFailurePolicy.classify(error)
                 _ = try? await self.articles.saveFailure(
                     url: expectedURL,
                     title: tab.title,
@@ -681,5 +704,82 @@ extension BrowserSession {
                 self.flash(error.localizedDescription)
             }
         }
+    }
+}
+
+enum ArticleImportLoadError: LocalizedError {
+    case timedOut
+    case navigationFailed(Error)
+    case processTerminated
+
+    var errorDescription: String? {
+        switch self {
+        case .timedOut:
+            return "网页载入超时"
+        case let .navigationFailed(error):
+            return error.localizedDescription
+        case .processTerminated:
+            return "网页渲染进程意外退出"
+        }
+    }
+}
+
+enum ArticleImportFailurePolicy {
+    static func classify(_ error: Error) -> ArticleSaveFailure {
+        if let captureError = error as? ArticleCaptureError {
+            return captureError.failureKind
+        }
+        if error is ArticleImportLoadError {
+            return .loadFailed
+        }
+        return .extractionUnavailable
+    }
+}
+
+@MainActor
+private final class ImportNavigationAwaiter: NSObject, WKNavigationDelegate {
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var timeoutTask: Task<Void, Never>?
+    private var isFinished = false
+
+    func load(_ request: URLRequest, in webView: WKWebView, timeoutSeconds: TimeInterval = 20) async throws {
+        webView.navigationDelegate = self
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            self.continuation = continuation
+            self.timeoutTask = Task { @MainActor [weak self, weak webView] in
+                try? await Task.sleep(nanoseconds: UInt64(max(1, timeoutSeconds) * 1_000_000_000))
+                webView?.stopLoading()
+                self?.finish(with: .failure(ArticleImportLoadError.timedOut))
+            }
+            _ = webView.load(request)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finish(with: .success(()))
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard PageLoadErrorKind.classify(error) != .none else { return }
+        finish(with: .failure(ArticleImportLoadError.navigationFailed(error)))
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard PageLoadErrorKind.classify(error) != .none else { return }
+        finish(with: .failure(ArticleImportLoadError.navigationFailed(error)))
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish(with: .failure(ArticleImportLoadError.processTerminated))
+    }
+
+    private func finish(with result: Result<Void, Error>) {
+        guard !isFinished else { return }
+        isFinished = true
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        let pending = continuation
+        continuation = nil
+        pending?.resume(with: result)
     }
 }

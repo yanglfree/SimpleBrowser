@@ -79,4 +79,22 @@ final class HomeBackgroundPolicyTests: XCTestCase {
         XCTAssertFalse(BingDailyWallpaperPolicy.isSupportedJPEG(Data([0x89, 0x50, 0x4E, 0x47])))
         XCTAssertFalse(BingDailyWallpaperPolicy.isSupportedJPEG(Data([0xFF, 0xD8, 0x00, 0x00])))
     }
+
+    func testRiverPortraitPresetIsSmallScreenOnly() {
+        XCTAssertTrue(HomeBackgroundPresetPolicy.isSmallScreen(width: 599))
+        XCTAssertFalse(HomeBackgroundPresetPolicy.isSmallScreen(width: 600))
+
+        XCTAssertEqual(
+            HomeBackgroundPresetChoice.choices(isLandscape: false, isSmallScreen: true),
+            [.portrait(.mountain), .portrait(.alley), .portrait(.river)]
+        )
+        XCTAssertEqual(
+            HomeBackgroundPresetChoice.choices(isLandscape: false, isSmallScreen: false),
+            [.portrait(.mountain), .portrait(.alley)]
+        )
+        XCTAssertEqual(
+            HomeBackgroundPresetChoice.choices(isLandscape: true, isSmallScreen: false),
+            [.landscape(.arch), .landscape(.roof), .landscape(.wood)]
+        )
+    }
 }

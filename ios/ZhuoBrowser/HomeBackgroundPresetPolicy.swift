@@ -17,6 +17,10 @@ enum HomePortraitBackgroundPreset: String, Codable, CaseIterable, Identifiable {
         case .river: return "河岸"
         }
     }
+
+    var isSmallScreenOnly: Bool {
+        self == .river
+    }
 }
 
 enum HomeLandscapeBackgroundPreset: String, Codable, CaseIterable, Identifiable {
@@ -53,11 +57,14 @@ enum HomeBackgroundPresetChoice: Equatable, Identifiable {
         }
     }
 
-    static func choices(isLandscape: Bool) -> [HomeBackgroundPresetChoice] {
+    static func choices(isLandscape: Bool, isSmallScreen: Bool = true) -> [HomeBackgroundPresetChoice] {
         if isLandscape {
             return HomeLandscapeBackgroundPreset.allCases.map(HomeBackgroundPresetChoice.landscape)
         }
-        return HomePortraitBackgroundPreset.allCases.map(HomeBackgroundPresetChoice.portrait)
+        let portraits = isSmallScreen
+            ? HomePortraitBackgroundPreset.allCases
+            : HomePortraitBackgroundPreset.allCases.filter { !$0.isSmallScreenOnly }
+        return portraits.map(HomeBackgroundPresetChoice.portrait)
     }
 
     func isSelected(in settings: BrowserSettings) -> Bool {
@@ -70,6 +77,10 @@ enum HomeBackgroundPresetChoice: Equatable, Identifiable {
 }
 
 enum HomeBackgroundPresetPolicy {
+    static func isSmallScreen(width: Double) -> Bool {
+        BrowserLayoutClass.resolve(width: width) == .compact
+    }
+
     static func resourceName(
         portrait: HomePortraitBackgroundPreset,
         landscape: HomeLandscapeBackgroundPreset,

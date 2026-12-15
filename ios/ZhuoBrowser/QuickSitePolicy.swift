@@ -19,6 +19,32 @@ struct QuickSite: Identifiable, Equatable, Codable {
 
 enum QuickSitePolicy {
     static let maximumCount = 8
+    static let compactTileSize = 48.0
+    static let wideTileScale = 1.3
+    static let wideTileSize = compactTileSize * wideTileScale
+
+    static func hidesPageSettings(width: Double) -> Bool {
+        width >= AdaptiveWorkspacePolicy.mediumMinimumWidth
+    }
+
+    static func gridColumnCount(width: Double, height: Double) -> Int {
+        let isWide = width >= AdaptiveWorkspacePolicy.mediumMinimumWidth
+        guard isWide else { return 4 }
+        return width > height ? 6 : 5
+    }
+
+    static func tileSize(width: Double) -> Double {
+        width >= AdaptiveWorkspacePolicy.mediumMinimumWidth ? wideTileSize : compactTileSize
+    }
+
+    static func tileCornerRadius(width: Double) -> Double {
+        width >= AdaptiveWorkspacePolicy.mediumMinimumWidth ? 18 : 14
+    }
+
+    static func wiggleAngle(index: Int, phase: Double, isEditing: Bool, reduceMotion: Bool) -> Double {
+        guard isEditing, !reduceMotion else { return 0 }
+        return sin(phase + Double(index) * 1.35) * 2.4
+    }
 
     static func normalized(title: String, url: String, replacing: QuickSite? = nil, in sites: [QuickSite]) -> QuickSite? {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)

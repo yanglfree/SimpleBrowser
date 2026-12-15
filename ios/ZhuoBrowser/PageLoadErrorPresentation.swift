@@ -30,6 +30,11 @@ struct PageLoadErrorPresentation: Equatable {
             message = "为保护你的隐私，浏览器不会自动绕过证书错误。"
             symbolName = nil
             showsSecurityDetails = true
+        case .crash:
+            title = "网页已停止运行"
+            message = "页面渲染进程意外退出，请重新加载"
+            symbolName = "icloud.slash"
+            showsSecurityDetails = false
         case .unknown:
             title = "页面加载失败"
             message = "无法完成页面加载，请稍后重试。"

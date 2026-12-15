@@ -34,4 +34,33 @@ final class PageLoadErrorPresentationTests: XCTestCase {
         XCTAssertEqual(presentation?.message, "为保护你的隐私，浏览器不会自动绕过证书错误。")
         XCTAssertNil(presentation?.symbolName)
     }
+
+    func testClassifyIgnoresCancelledAndWebKitPolicyInterruptionErrors() {
+        XCTAssertEqual(PageLoadErrorKind.classify(URLError(.cancelled)), .none)
+        XCTAssertEqual(
+            PageLoadErrorKind.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)),
+            .none
+        )
+        XCTAssertEqual(
+            PageLoadErrorKind.classify(NSError(domain: "WebKitErrorDomain", code: 102)),
+            .none
+        )
+        XCTAssertEqual(
+            PageLoadErrorKind.classify(NSError(domain: "WebKitErrorDomain", code: 204)),
+            .none
+        )
+        XCTAssertEqual(
+            PageLoadErrorKind.classify(NSError(domain: "WebKitErrorDomain", code: 999)),
+            .unknown
+        )
+    }
+
+    func testCrashPresentationHasDedicatedCopyAndIcon() {
+        let presentation = PageLoadErrorPresentation(kind: .crash)
+
+        XCTAssertEqual(presentation?.title, "网页已停止运行")
+        XCTAssertEqual(presentation?.message, "页面渲染进程意外退出，请重新加载")
+        XCTAssertEqual(presentation?.symbolName, "icloud.slash")
+        XCTAssertEqual(presentation?.showsSecurityDetails, false)
+    }
 }

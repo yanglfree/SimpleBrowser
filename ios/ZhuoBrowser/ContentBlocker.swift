@@ -15,9 +15,28 @@ final class ContentBlocker: @unchecked Sendable {
     private var preparedWithCachedRules = false
     private var remoteUpdateCompletions: [(Bool, Date?) -> Void] = []
     private var isRemoteUpdating = false
+    private var cachedSupplementCosmeticRules: [SupplementCosmeticRule]?
 
     func currentLists() -> [WKContentRuleList] {
         queue.sync { lists }
+    }
+
+    func shadowCosmeticScript(for rawURL: String) -> String? {
+        let rules = currentSupplementCosmeticRules()
+        let selectors = CosmeticShadowPolicy.selectors(for: rawURL, rules: rules)
+        return CosmeticShadowPolicy.shadowCosmeticScript(selectors: selectors)
+    }
+
+    private func currentSupplementCosmeticRules() -> [SupplementCosmeticRule] {
+        queue.sync {
+            if let cached = cachedSupplementCosmeticRules {
+                return cached
+            }
+            let parsed = bundledJSON(identifier: "supplement")
+                .map(CosmeticShadowPolicy.extractCosmeticRules(fromSupplementJSON:)) ?? []
+            cachedSupplementCosmeticRules = parsed
+            return parsed
+        }
     }
 
     func install(on userContentController: WKUserContentController, installed: inout Set<String>) {

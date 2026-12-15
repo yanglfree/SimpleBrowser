@@ -105,10 +105,41 @@ enum LibraryEntryKind: String, Equatable {
 
 struct LibrarySearchEntry: Identifiable, Equatable {
     var id: String
+    var sourceID: String
     var kind: LibraryEntryKind
     var title: String
     var url: String
     var timestamp: TimeInterval
+
+    init(
+        id: String,
+        sourceID: String? = nil,
+        kind: LibraryEntryKind,
+        title: String,
+        url: String,
+        timestamp: TimeInterval
+    ) {
+        self.id = id
+        if let sourceID {
+            self.sourceID = sourceID
+        } else if id.hasPrefix("bookmark-") {
+            self.sourceID = String(id.dropFirst("bookmark-".count))
+        } else if id.hasPrefix("history-") {
+            self.sourceID = String(id.dropFirst("history-".count))
+        } else {
+            self.sourceID = id
+        }
+        self.kind = kind
+        self.title = title
+        self.url = url
+        self.timestamp = timestamp
+    }
+}
+
+struct HistoryDateGroup: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let entries: [HistoryEntry]
 }
 
 enum SuggestionKind: Int {
@@ -268,6 +299,52 @@ enum LibraryPolicy {
         }
     }
 
+    static func filteredSavedItems(_ items: [SavedItem], folderID: String?, query: String) -> [SavedItem] {
+        let folderFiltered = folderID == nil ? items : items.filter { $0.folderID == folderID }
+        return filteredSavedItems(folderFiltered, query: query)
+    }
+
+    static func bookmarkEmptyMessage(totalBookmarkCount: Int, folderID: String?, query: String) -> String {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQuery.isEmpty {
+            return "没有匹配的书签"
+        }
+        if folderID != nil && totalBookmarkCount > 0 {
+            return "此文件夹中没有书签"
+        }
+        return "还没有书签"
+    }
+
+    static func groupedHistoryEntries(
+        _ entries: [HistoryEntry],
+        calendar: Calendar = .current
+    ) -> [HistoryDateGroup] {
+        var today: [HistoryEntry] = []
+        var yesterday: [HistoryEntry] = []
+        var earlier: [HistoryEntry] = []
+        for entry in entries.sorted(by: { $0.visitedAt > $1.visitedAt }) {
+            let date = Date(timeIntervalSince1970: entry.visitedAt)
+            if calendar.isDateInToday(date) {
+                today.append(entry)
+            } else if calendar.isDateInYesterday(date) {
+                yesterday.append(entry)
+            } else {
+                earlier.append(entry)
+            }
+        }
+        return [
+            HistoryDateGroup(id: "today", title: "今天", entries: today),
+            HistoryDateGroup(id: "yesterday", title: "昨天", entries: yesterday),
+            HistoryDateGroup(id: "earlier", title: "更早", entries: earlier)
+        ].filter { !$0.entries.isEmpty }
+    }
+
+    static func deletionHost(for entry: LibrarySearchEntry) -> String? {
+        guard entry.kind == .history else { return nil }
+        let host = URLPolicy.rawHost(entry.url)
+        return host.isEmpty ? nil : host
+    }
+
     static func searchHistoryAndBookmarks(
         query: String,
         history: [HistoryEntry],
@@ -280,6 +357,7 @@ enum LibraryPolicy {
         var results = savedItems.map {
             LibrarySearchEntry(
                 id: "bookmark-\($0.id)",
+                sourceID: $0.id,
                 kind: .bookmark,
                 title: $0.title,
                 url: $0.url,
@@ -290,6 +368,7 @@ enum LibraryPolicy {
         results += history.filter { !savedURLs.contains($0.url) }.map {
             LibrarySearchEntry(
                 id: "history-\($0.id)",
+                sourceID: $0.id,
                 kind: .history,
                 title: $0.title,
                 url: $0.url,

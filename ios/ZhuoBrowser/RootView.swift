@@ -35,14 +35,17 @@ struct RootView: View {
     @State private var sidebarPanel: BrowserSidebarPanel = .tabs
     @State private var sidebarVisible = false
     @State private var sidebarPresentation: SidebarPresentation = .unavailable
+    @State private var workspaceWidth: CGFloat = 0
     @State private var splitDragStartRatio = 0.5
     @State private var isDraggingSplit = false
     @State private var toolbarHidden = false
     @State private var pageScrollOffsets: [String: CGFloat] = [:]
     @State private var showsPageActions = false
+    @State private var showsWideActionMenu = false
     @State private var showsHomeBackgroundPicker = false
     @State private var showsHomePageSettings = false
     @State private var toolbarDragOffset: CGFloat = 0
+    @State private var cloudSyncTask: Task<Void, Never>?
 
     init(windowRequest: BrowserWindowRequest? = nil, isPrimaryWindow: Bool = true) {
         self.windowRequest = windowRequest
@@ -255,7 +258,8 @@ struct RootView: View {
             }
         }
         .task {
-            await session.pro.activate()
+            await session.activateConsentedServices()
+            triggerConsentedCloudSync()
         }
         .onChange(of: session.activeTabID) { _, _ in
             addressText = displayAddress(session.activeTab?.displayAddressURL ?? "")
@@ -290,7 +294,10 @@ struct RootView: View {
                 session.captureActivePageState()
                 TelemetryService.shared.handleAppBackgrounded(context: session.telemetryContextForLifecycle())
             } else {
-                Task { await session.pro.refreshForForeground() }
+                Task {
+                    await session.refreshConsentedForegroundServices()
+                    triggerConsentedCloudSync()
+                }
                 session.consumeInboundShares()
                 TelemetryService.shared.handleAppForegrounded(context: session.telemetryContextForLifecycle())
             }
@@ -298,6 +305,7 @@ struct RootView: View {
         .onChange(of: session.settings.onboardingCompleted) { _, completed in
             if completed {
                 session.consumeInboundShares()
+                triggerConsentedCloudSync()
             }
         }
         .focusedSceneValue(\.browserCommandActions, browserCommandActions)
@@ -335,6 +343,7 @@ struct RootView: View {
     private func browserSurface(workspaceWidth: CGFloat) -> some View {
         let isCompact = AdaptiveWorkspacePolicy.sidebarPresentation(width: Double(workspaceWidth)) == .unavailable
         let isCollapsedDock = isCompact && toolbarHidden && session.settings.autoHideToolbarEnabled && isBrowsing
+        let isToolbarAutoHidden = toolbarHidden && session.settings.autoHideToolbarEnabled
         return GeometryReader { proxy in
             VStack(spacing: 0) {
                 if AdaptiveWorkspacePolicy.showsDesktopTabStrip(width: Double(workspaceWidth)) {
@@ -352,9 +361,16 @@ struct RootView: View {
                     )
                 }
                 if !isCompact {
-                    if !toolbarHidden || !session.settings.autoHideToolbarEnabled {
+                    if !isToolbarAutoHidden {
                         addressBar(width: proxy.size.width)
                             .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    if AdaptiveWorkspacePolicy.showsDesktopBookmarkBar(
+                        width: Double(workspaceWidth),
+                        isFullscreen: isToolbarAutoHidden,
+                        bookmarkCount: session.savedItems.count
+                    ) {
+                        DesktopBookmarkBar()
                     }
                 } else if addressFocused && !session.showsOverview {
                     compactAddressEditorBar
@@ -364,10 +380,13 @@ struct RootView: View {
                     FindBar()
                 }
                 if session.activeTab?.isReader == true && !session.showsOverview {
-                    ReaderBar()
+                    ReaderBar(
+                        onSaveOffline: { session.captureCurrentArticle() },
+                        isSavingOffline: session.activeTab.map { session.articles.capturingURLs.contains($0.url) } ?? false
+                    )
                 }
                 ZStack {
-                    pageArea(width: proxy.size.width)
+                    pageArea(width: proxy.size.width, workspaceWidth: workspaceWidth)
                     if addressFocused && !session.showsOverview {
                         VStack(spacing: 0) {
                             SuggestionList(
@@ -438,20 +457,25 @@ struct RootView: View {
 
     private var pageOverlays: some View {
         ZStack {
-            if let notice = session.notice {
-                VStack {
-                    Text(notice)
-                        .font(.system(size: 14))
-                        .foregroundStyle(DesignTokens.textPrimary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(DesignTokens.surfacePanel, in: Capsule())
-                        .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
-                        .padding(.top, 16)
+            if session.notice != nil || session.visibleDownloadNotice != nil {
+                VStack(spacing: 8) {
+                    if let notice = session.notice {
+                        Text(notice)
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.textPrimary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(DesignTokens.surfacePanel, in: Capsule())
+                            .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+                            .accessibilityIdentifier("page-notice")
+                    }
+                    if let downloadNotice = session.visibleDownloadNotice {
+                        downloadNoticeBanner(downloadNotice)
+                    }
                     Spacer()
                 }
-                .allowsHitTesting(false)
-                .accessibilityIdentifier("page-notice")
+                .padding(.top, 16)
+                .padding(.horizontal, 16)
             }
             if session.isGeneratingScreenshot {
                 ZStack {
@@ -502,6 +526,7 @@ struct RootView: View {
     }
 
     private func updateLayout(width: CGFloat) {
+        workspaceWidth = width
         let next = AdaptiveWorkspacePolicy.sidebarPresentation(width: Double(width))
         if next == .unavailable && sidebarPresentation != .unavailable {
             sidebarVisible = false
@@ -520,14 +545,14 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private func pageArea(width: CGFloat) -> some View {
+    private func pageArea(width: CGFloat, workspaceWidth: CGFloat) -> some View {
         if width >= CGFloat(AdaptiveWorkspacePolicy.mediumMinimumWidth),
            let split = session.splitTabIDs {
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
-                    pageBody(tabID: split.primary)
+                    pageBody(tabID: split.primary, workspaceWidth: workspaceWidth)
                         .frame(width: width * CGFloat(session.paneState.primaryRatio))
-                    pageBody(tabID: split.secondary)
+                    pageBody(tabID: split.secondary, workspaceWidth: workspaceWidth)
                         .frame(width: width * CGFloat(1 - session.paneState.primaryRatio))
                 }
                 splitDivider(totalWidth: width)
@@ -536,12 +561,12 @@ struct RootView: View {
             .clipped()
             .accessibilityIdentifier("browser-split-view")
         } else {
-            pageBody(tabID: session.activeTabID)
+            pageBody(tabID: session.activeTabID, workspaceWidth: workspaceWidth)
         }
     }
 
     @ViewBuilder
-    private func pageBody(tabID: String) -> some View {
+    private func pageBody(tabID: String, workspaceWidth: CGFloat) -> some View {
         let tab = session.tab(tabID)
         if URLPolicy.isHomeURL(tab?.url ?? URLPolicy.homeURL) {
             NativeHomeView(
@@ -553,6 +578,7 @@ struct RootView: View {
                     session.focusPane(tabID)
                     session.openInActiveTab(url)
                 },
+                hidePageSettings: QuickSitePolicy.hidesPageSettings(width: Double(workspaceWidth)),
                 onAdd: {
                     session.focusPane(tabID)
                     quickSiteEditor = .add
@@ -598,7 +624,7 @@ struct RootView: View {
                     isBrowsing: !URLPolicy.isHomeURL(tab?.url ?? URLPolicy.homeURL),
                     isReader: tab?.isReader == true,
                     isLoading: tab?.isLoading == true,
-                    hasLoadError: tab?.loadError != .none
+                    hasLoadError: (tab?.loadError ?? .none) != .none
                 ),
                 onFocus: { session.focusPane(tabID) },
                 onScroll: { offset in handlePageScroll(tabID: tabID, offset: offset) },
@@ -840,7 +866,7 @@ struct RootView: View {
                 .foregroundStyle(DesignTokens.textSecondary)
                 .accessibilityIdentifier("omni-cancel")
             } else {
-                pageActions
+                pageActions(isWide: AdaptiveWorkspacePolicy.usesWideActionMenu(width: Double(width)))
 
                 Button {
                     session.reloadOrStop()
@@ -851,6 +877,23 @@ struct RootView: View {
                         .frame(width: 32, height: 36)
                 }
                 .accessibilityIdentifier("nav-reload")
+
+                Button {
+                    session.showsOverview = false
+                    if sidebarVisible && sidebarPanel == .history {
+                        withAnimation(.easeInOut(duration: 0.2)) { sidebarVisible = false }
+                    } else {
+                        sidebarPanel = .history
+                        withAnimation(.easeInOut(duration: 0.2)) { sidebarVisible = true }
+                    }
+                } label: {
+                    Image(systemName: "clock")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(sidebarVisible && sidebarPanel == .history ? DesignTokens.accent : DesignTokens.textPrimary)
+                        .frame(width: 32, height: 36)
+                }
+                .accessibilityIdentifier("wide-history-button")
+                .accessibilityLabel("历史记录")
 
                 Button {
                     if AdaptiveWorkspacePolicy.sidebarPresentation(width: Double(width)) == .unavailable {
@@ -886,9 +929,16 @@ struct RootView: View {
         .highPriorityGesture(toolbarSwipeGesture)
     }
 
-    private var pageActions: some View {
+    private func pageActions(isWide: Bool) -> some View {
         Button {
-            showsPageActions = true
+            if isWide {
+                if sidebarVisible {
+                    withAnimation(.easeInOut(duration: 0.2)) { sidebarVisible = false }
+                }
+                showsWideActionMenu.toggle()
+            } else {
+                showsPageActions = true
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .semibold))
@@ -897,6 +947,12 @@ struct RootView: View {
         }
         .accessibilityIdentifier("page-actions")
         .accessibilityLabel("页面工具")
+        .popover(isPresented: $showsWideActionMenu, arrowEdge: .top) {
+            WideActionMenu {
+                showsWideActionMenu = false
+            }
+            .environmentObject(session)
+        }
         .onLongPressGesture(minimumDuration: 0.45) {
             guard BrowserGesturePolicy.canOpenBlocking(
                 settings: session.settings,
@@ -938,7 +994,14 @@ struct RootView: View {
         )
         switch action {
         case .openActions:
-            showsPageActions = true
+            if AdaptiveWorkspacePolicy.usesWideActionMenu(width: Double(workspaceWidth)) {
+                if sidebarVisible {
+                    withAnimation(.easeInOut(duration: 0.2)) { sidebarVisible = false }
+                }
+                showsWideActionMenu = true
+            } else {
+                showsPageActions = true
+            }
         case .hideToolbar:
             withAnimation(.easeOut(duration: 0.18)) { toolbarHidden = true }
         case .previousTab:
@@ -1036,35 +1099,75 @@ struct RootView: View {
     }
 
     private var browserCommandActions: BrowserCommandActions {
-        BrowserCommandActions(
-            canReopenTab: session.canReopenRecentlyClosedTab,
-            canReload: !(session.activeTab.map { URLPolicy.isHomeURL($0.url) } ?? true),
-            canFind: !(session.activeTab.map { URLPolicy.isHomeURL($0.url) } ?? true),
-            focusAddress: {
-                beginAddressEditing()
-            },
-            newTab: {
-                session.createTab(isPrivate: session.activeTab?.isPrivate == true)
-            },
-            closeTab: {
-                session.closeTab(session.activeTabID)
-            },
-            reopenTab: {
-                session.reopenRecentlyClosedTab()
-            },
-            nextTab: {
-                session.switchAdjacentTab(1)
-            },
-            previousTab: {
-                session.switchAdjacentTab(-1)
-            },
-            reload: {
-                session.reloadOrStop()
-            },
-            find: {
-                session.beginFind()
+        BrowserCommandActions.from(session: session) {
+            beginAddressEditing()
+        }
+    }
+
+    private func triggerConsentedCloudSync() {
+        guard AccountService.shared.isLoggedIn,
+              session.canActivateConsentedServices,
+              cloudSyncTask == nil else {
+            return
+        }
+        cloudSyncTask = Task {
+            await CloudSyncService.shared.sync(session: session)
+            cloudSyncTask = nil
+        }
+    }
+
+    private func downloadNoticeBanner(_ notice: DownloadNotice) -> some View {
+        let iconName: String = switch notice.kind {
+        case .started: "arrow.down.circle.fill"
+        case .completed: "checkmark.circle.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        }
+        let iconTint: Color = switch notice.kind {
+        case .started, .completed: DesignTokens.accent
+        case .failed: DesignTokens.danger
+        }
+        return HStack(spacing: 10) {
+            Image(systemName: iconName)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(iconTint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.kind.label)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(DesignTokens.textPrimary)
+                Text(notice.fileName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(DesignTokens.textSecondary)
+                    .lineLimit(1)
             }
+            Spacer(minLength: 6)
+            Button("查看") {
+                session.openDownloadsFromNotice()
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(DesignTokens.accent)
+            .accessibilityIdentifier("download-notice-open")
+            Button {
+                session.dismissDownloadNotice()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DesignTokens.textSecondary)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭下载提醒")
+            .accessibilityIdentifier("download-notice-dismiss")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 420)
+        .background(DesignTokens.surfacePanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
+        .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
+        .accessibilityIdentifier("download-notice-banner")
     }
 
     private func applyOmniboxShortcut(_ shortcut: OmniboxShortcut) {

@@ -100,6 +100,68 @@ final class LibraryPolicyTests: XCTestCase {
         XCTAssertEqual(result.items.map(\.id), [existing.id, imported.id])
     }
 
+    func testSearchResultsCarrySourceIDsAndDeletionHostForHistory() {
+        let bookmark = makeSavedItem(id: "bm-1", title: "Swift Guide", url: "https://swift.org/guide")
+        let history = makeHistory(id: "h-1", url: "https://developer.apple.com/swift", visitedAt: 30)
+
+        let results = LibraryPolicy.searchHistoryAndBookmarks(
+            query: "swift",
+            history: [history],
+            savedItems: [bookmark]
+        )
+
+        let bookmarkEntry = results.first { $0.kind == .bookmark }
+        let historyEntry = results.first { $0.kind == .history }
+        XCTAssertEqual(bookmarkEntry?.sourceID, "bm-1")
+        XCTAssertNil(bookmarkEntry.flatMap(LibraryPolicy.deletionHost))
+        XCTAssertEqual(historyEntry?.sourceID, "h-1")
+        XCTAssertEqual(historyEntry.flatMap(LibraryPolicy.deletionHost), "developer.apple.com")
+    }
+
+    func testBookmarkFolderFilterAndEmptyMessage() {
+        var inFolderA = makeSavedItem(id: "a", title: "A", url: "https://a.example")
+        inFolderA.folderID = "folder-a"
+
+        XCTAssertEqual(
+            LibraryPolicy.filteredSavedItems([inFolderA], folderID: "folder-b", query: ""),
+            []
+        )
+        XCTAssertEqual(
+            LibraryPolicy.bookmarkEmptyMessage(totalBookmarkCount: 1, folderID: "folder-b", query: ""),
+            "此文件夹中没有书签"
+        )
+        XCTAssertEqual(
+            LibraryPolicy.bookmarkEmptyMessage(totalBookmarkCount: 1, folderID: nil, query: "zzz"),
+            "没有匹配的书签"
+        )
+        XCTAssertEqual(
+            LibraryPolicy.bookmarkEmptyMessage(totalBookmarkCount: 0, folderID: nil, query: ""),
+            "还没有书签"
+        )
+    }
+
+    func testHistoryDateGroupingBucketsTodayYesterdayAndEarlier() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3_600)!
+        let now = Date()
+        let today = makeHistory(id: "today", url: "https://today.example", visitedAt: now.timeIntervalSince1970)
+        let yesterdayDate = calendar.date(byAdding: .day, value: -1, to: now)!
+        let yesterday = makeHistory(
+            id: "yesterday",
+            url: "https://yesterday.example",
+            visitedAt: yesterdayDate.timeIntervalSince1970
+        )
+        let olderDate = calendar.date(byAdding: .day, value: -5, to: now)!
+        let earlier = makeHistory(id: "earlier", url: "https://earlier.example", visitedAt: olderDate.timeIntervalSince1970)
+
+        let groups = LibraryPolicy.groupedHistoryEntries([earlier, today, yesterday], calendar: calendar)
+
+        XCTAssertEqual(groups.map(\.id), ["today", "yesterday", "earlier"])
+        XCTAssertEqual(groups[0].entries.map(\.id), ["today"])
+        XCTAssertEqual(groups[1].entries.map(\.id), ["yesterday"])
+        XCTAssertEqual(groups[2].entries.map(\.id), ["earlier"])
+    }
+
     private func makeSavedItem(
         id: String = "saved-1",
         title: String = "Example",

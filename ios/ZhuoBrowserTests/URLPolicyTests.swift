@@ -34,4 +34,10 @@ final class URLPolicyTests: XCTestCase {
             "https://duckduckgo.com/?q=privacy%20browser"
         )
     }
+
+    func testRawHostReturnsEmptyForHomeURL() {
+        XCTAssertEqual(URLPolicy.rawHost(URLPolicy.homeURL), "")
+        XCTAssertEqual(URLPolicy.rawHost(""), "")
+        XCTAssertEqual(URLPolicy.rawHost("https://Example.com:8443/path"), "example.com")
+    }
 }

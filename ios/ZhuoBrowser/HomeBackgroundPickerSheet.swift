@@ -4,17 +4,32 @@ import UIKit
 
 struct HomeBackgroundPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var session: BrowserSession
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var cachedCustomImage: UIImage?
     @State private var cachedDailyImage: UIImage?
 
+    private let surfaceSubtle = Color.white.opacity(0.12)
+    private let borderSubtle = Color.white.opacity(0.32)
+
     var body: some View {
         GeometryReader { proxy in
-            content(isLandscape: proxy.size.width > proxy.size.height)
+            let isLandscape = proxy.size.width > proxy.size.height
+            let isSmallScreen = horizontalSizeClass == .compact &&
+                HomeBackgroundPresetPolicy.isSmallScreen(width: Double(proxy.size.width))
+            content(isLandscape: isLandscape, isSmallScreen: isSmallScreen)
         }
         .padding(.top, 20)
-        .background(DesignTokens.pageBackground)
+        .background(
+            ZStack {
+                DesignTokens.homeMenuBackground.opacity(0.92)
+                Rectangle().fill(.ultraThinMaterial)
+            }
+            .ignoresSafeArea()
+        )
+        .environment(\.colorScheme, .dark)
+        .presentationBackground(DesignTokens.homeMenuBackground.opacity(0.92))
         .onAppear(perform: loadCachedImages)
         .onChange(of: selectedPhoto) { _, item in
             importPhoto(item)
@@ -22,18 +37,20 @@ struct HomeBackgroundPickerSheet: View {
         .accessibilityIdentifier("home-background-picker")
     }
 
-    private func content(isLandscape: Bool) -> some View {
+    private func content(isLandscape: Bool, isSmallScreen: Bool) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("首页背景")
                         .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
                     Text(isLandscape ? "选择横屏背景" : "选择竖屏背景")
                         .font(.subheadline)
-                        .foregroundStyle(DesignTokens.textSecondary)
+                        .foregroundStyle(Color.white.opacity(0.75))
                 }
                 Spacer()
                 Button("完成", action: dismiss.callAsFunction)
+                    .foregroundStyle(.white)
             }
             .padding(.horizontal, 20)
 
@@ -52,7 +69,12 @@ struct HomeBackgroundPickerSheet: View {
                         imagePreview(cachedDailyImage, isLandscape: isLandscape)
                     }
 
-                    ForEach(HomeBackgroundPresetChoice.choices(isLandscape: isLandscape)) { choice in
+                    ForEach(
+                        HomeBackgroundPresetChoice.choices(
+                            isLandscape: isLandscape,
+                            isSmallScreen: isSmallScreen
+                        )
+                    ) { choice in
                         option(
                             title: choice.label,
                             selected: choice.isSelected(in: session.settings),
@@ -84,9 +106,9 @@ struct HomeBackgroundPickerSheet: View {
                             ) {
                                 Image(systemName: "plus")
                                     .font(.system(size: 28, weight: .medium))
-                                    .foregroundStyle(DesignTokens.textSecondary)
+                                    .foregroundStyle(Color.white.opacity(0.8))
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(Color(uiColor: .secondarySystemBackground))
+                                    .background(surfaceSubtle)
                             }
                         }
                         .buttonStyle(.plain)
@@ -111,9 +133,10 @@ struct HomeBackgroundPickerSheet: View {
             PhotosPicker(selection: $selectedPhoto, matching: .images) {
                 Label("选择自定义照片", systemImage: "photo")
                     .font(.body.weight(.medium))
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
-                    .background(Color(uiColor: .secondarySystemBackground))
+                    .background(surfaceSubtle)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -156,20 +179,20 @@ struct HomeBackgroundPickerSheet: View {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, DesignTokens.accent)
+                        .foregroundStyle(DesignTokens.homeMenuBackground, .white)
                         .padding(6)
                 }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(
-                        selected ? DesignTokens.accent : Color(uiColor: .separator),
+                        selected ? Color.white : borderSubtle,
                         lineWidth: selected ? 2 : 1
                     )
             }
             Text(title)
                 .font(.caption)
-                .foregroundStyle(DesignTokens.textPrimary)
+                .foregroundStyle(.white)
                 .lineLimit(1)
         }
         .accessibilityElement(children: .combine)

@@ -7,13 +7,7 @@ enum LibraryTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-private struct HistoryGroup: Identifiable {
-    let id: String
-    let title: String
-    let entries: [HistoryEntry]
-}
-
-private struct HistoryHostDeletionRequest: Identifiable {
+struct HistoryHostDeletionRequest: Identifiable {
     let host: String
 
     var id: String { host }
@@ -43,7 +37,15 @@ struct LibrarySheet: View {
                 if session.libraryTab == .bookmarks {
                     bookmarkList
                 } else {
-                    historyList
+                    LibraryHistoryListView(
+                        history: session.history,
+                        savedItems: session.savedItems,
+                        query: query,
+                        rowIDPrefix: "",
+                        onOpen: open,
+                        onEditBookmark: { editingSavedItem = $0 },
+                        onRequestDeleteHost: { historyHostDeletion = HistoryHostDeletionRequest(host: $0) }
+                    )
                 }
             }
             .background(DesignTokens.pageBackground)
@@ -63,14 +65,9 @@ struct LibrarySheet: View {
                 .presentationDetents([.medium])
         }
         .alert(item: $historyHostDeletion) { request in
-            Alert(
-                title: Text("删除该站点的历史记录？"),
-                message: Text("将删除 \(request.host) 的全部历史记录。"),
-                primaryButton: .cancel(Text("取消")),
-                secondaryButton: .destructive(Text("删除")) {
-                    session.removeHistory(forHost: request.host)
-                }
-            )
+            historyHostDeletionAlert(for: request.host) {
+                session.removeHistory(forHost: request.host)
+            }
         }
         .onChange(of: session.libraryTab) { _, _ in
             query = ""
@@ -80,12 +77,19 @@ struct LibrarySheet: View {
 
     @ViewBuilder
     private var bookmarkList: some View {
-        let baseItems = selectedFolderID == nil
-            ? session.savedItems
-            : session.savedItems.filter { $0.folderID == selectedFolderID }
-        let items = LibraryPolicy.filteredSavedItems(baseItems, query: query)
-        if items.isEmpty && account.remoteDeviceTabs.isEmpty && session.bookmarkFolders.isEmpty {
-            emptyState(query.isEmpty ? "还没有书签" : "没有匹配的书签")
+        let items = LibraryPolicy.filteredSavedItems(
+            session.savedItems,
+            folderID: selectedFolderID,
+            query: query
+        )
+        let emptyMessage = LibraryPolicy.bookmarkEmptyMessage(
+            totalBookmarkCount: session.savedItems.count,
+            folderID: selectedFolderID,
+            query: query
+        )
+        let showsRemoteTabs = !account.remoteDeviceTabs.isEmpty && query.isEmpty
+        if items.isEmpty && !showsRemoteTabs && session.bookmarkFolders.isEmpty {
+            emptyState(emptyMessage)
         } else {
             List {
                 if !session.bookmarkFolders.isEmpty {
@@ -99,44 +103,34 @@ struct LibrarySheet: View {
                                     selectedFolderID = selectedFolderID == folder.id ? nil : folder.id
                                 }
                                 .buttonStyle(.bordered)
+                                .tint(selectedFolderID == folder.id ? DesignTokens.accent : DesignTokens.textSecondary)
                             }
                         }
                         .padding(.vertical, 4)
                     }
                     .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 }
 
-                ForEach(items) { item in
-                    Button {
-                        open(item.url)
-                    } label: {
-                        LibraryRow(
-                            title: item.title,
-                            subtitle: URLPolicy.displayHost(item.url),
-                            trailing: item.isRead ? nil : "稍后读"
+                if items.isEmpty {
+                    ContentUnavailableView(emptyMessage, systemImage: "bookmark")
+                        .frame(maxWidth: .infinity, minHeight: 220)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("library-bookmarks-empty")
+                } else {
+                    ForEach(items) { item in
+                        LibraryBookmarkRow(
+                            item: item,
+                            identifier: "bookmark-row-\(item.id)",
+                            onOpen: { open(item.url) },
+                            onEdit: { editingSavedItem = item },
+                            onDelete: { session.removeSavedItem(item.id) }
                         )
                     }
-                    .accessibilityIdentifier("bookmark-row-\(item.id)")
-                    .swipeActions(edge: .trailing) {
-                        Button("删除", role: .destructive) {
-                            session.removeSavedItem(item.id)
-                        }
-                        Button("编辑") {
-                            editingSavedItem = item
-                        }
-                        .tint(DesignTokens.accent)
-                    }
-                    .contextMenu {
-                        Button("编辑书签") {
-                            editingSavedItem = item
-                        }
-                        Button("删除书签", role: .destructive) {
-                            session.removeSavedItem(item.id)
-                        }
-                    }
                 }
 
-                if !account.remoteDeviceTabs.isEmpty && query.isEmpty {
+                if showsRemoteTabs {
                     ForEach(account.remoteDeviceTabs) { device in
                         Section("来自 \(device.deviceName) 的标签页") {
                             ForEach(device.tabs.prefix(8)) { tab in
@@ -159,15 +153,126 @@ struct LibrarySheet: View {
         }
     }
 
-    @ViewBuilder
-    private var historyList: some View {
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            historySearchList
-        } else if session.history.isEmpty {
-            emptyState("还没有历史记录")
+    private func open(_ url: String) {
+        session.openInActiveTab(url)
+        dismiss()
+    }
+
+    private func emptyState(_ text: String) -> some View {
+        ContentUnavailableView(
+            text,
+            systemImage: session.libraryTab == .bookmarks ? "bookmark" : "clock"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+func historyHostDeletionAlert(for host: String, onConfirm: @escaping () -> Void) -> Alert {
+    Alert(
+        title: Text("删除该站点的历史记录？"),
+        message: Text("将删除 \(host) 的全部历史记录。"),
+        primaryButton: .cancel(Text("取消")),
+        secondaryButton: .destructive(Text("删除"), action: onConfirm)
+    )
+}
+
+struct LibrarySearchBar: View {
+    @Binding var text: String
+    let placeholder: String
+    let identifier: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13))
+                .foregroundStyle(DesignTokens.textSecondary)
+            TextField(placeholder, text: $text)
+                .font(.system(size: 14))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier(identifier)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+struct LibraryBookmarkRow: View {
+    let item: SavedItem
+    let identifier: String
+    let onOpen: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            LibraryRow(
+                title: item.title,
+                subtitle: URLPolicy.displayHost(item.url),
+                trailing: item.isRead ? nil : "稍后读"
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .swipeActions(edge: .trailing) {
+            Button("删除", role: .destructive, action: onDelete)
+            Button("编辑", action: onEdit)
+                .tint(DesignTokens.accent)
+        }
+        .contextMenu {
+            Button("编辑书签", action: onEdit)
+            Button("删除书签", role: .destructive, action: onDelete)
+        }
+    }
+}
+
+struct LibraryHistoryListView: View {
+    @EnvironmentObject private var session: BrowserSession
+    let history: [HistoryEntry]
+    let savedItems: [SavedItem]
+    let query: String
+    let rowIDPrefix: String
+    let onOpen: (String) -> Void
+    let onEditBookmark: (SavedItem) -> Void
+    let onRequestDeleteHost: (String) -> Void
+
+    var body: some View {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let results = LibraryPolicy.searchHistoryAndBookmarks(
+                query: trimmed,
+                history: history,
+                savedItems: savedItems
+            )
+            if results.isEmpty {
+                ContentUnavailableView("没有匹配的记录", systemImage: "clock")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(results) { entry in
+                    searchResultRow(entry)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        } else if history.isEmpty {
+            ContentUnavailableView("还没有历史记录", systemImage: "clock")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            let groups = LibraryPolicy.groupedHistoryEntries(history)
             List {
-                ForEach(historyGroups) { group in
+                ForEach(groups) { group in
                     Section(group.title) {
                         ForEach(group.entries) { entry in
                             historyRow(entry)
@@ -181,35 +286,70 @@ struct LibrarySheet: View {
     }
 
     @ViewBuilder
-    private var historySearchList: some View {
-        let results = LibraryPolicy.searchHistoryAndBookmarks(
-            query: query,
-            history: session.history,
-            savedItems: session.savedItems
-        )
-        if results.isEmpty {
-            emptyState("没有匹配的记录")
-        } else {
-            List(results) { entry in
-                Button {
-                    open(entry.url)
-                } label: {
-                    LibraryRow(
-                        title: entry.title,
-                        subtitle: URLPolicy.displayHost(entry.url),
-                        trailing: entry.kind == .bookmark ? "书签" : nil
-                    )
+    private func searchResultRow(_ entry: LibrarySearchEntry) -> some View {
+        let rowID = rowIDPrefix.isEmpty
+            ? "library-search-row-\(entry.id)"
+            : "\(rowIDPrefix)-search-\(entry.id)"
+        let matchedBookmark = entry.kind == .bookmark
+            ? savedItems.first(where: { $0.id == entry.sourceID || $0.url == entry.url })
+            : nil
+        Button {
+            onOpen(entry.url)
+        } label: {
+            LibraryRow(
+                title: entry.title,
+                subtitle: URLPolicy.displayHost(entry.url),
+                trailing: entry.kind == .bookmark ? "书签" : nil
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(rowID)
+        .swipeActions(edge: .trailing) {
+            if entry.kind == .bookmark {
+                Button("删除", role: .destructive) {
+                    session.removeSavedItem(matchedBookmark?.id ?? entry.sourceID)
                 }
-                .accessibilityIdentifier("library-search-row-\(entry.id)")
+                if let matchedBookmark {
+                    Button("编辑") {
+                        onEditBookmark(matchedBookmark)
+                    }
+                    .tint(DesignTokens.accent)
+                }
+            } else {
+                Button("删除", role: .destructive) {
+                    session.removeHistoryEntry(entry.sourceID)
+                }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+        }
+        .contextMenu {
+            if entry.kind == .bookmark {
+                if let matchedBookmark {
+                    Button("编辑书签") {
+                        onEditBookmark(matchedBookmark)
+                    }
+                }
+                Button("删除书签", role: .destructive) {
+                    session.removeSavedItem(matchedBookmark?.id ?? entry.sourceID)
+                }
+            } else {
+                Button("删除这条记录", role: .destructive) {
+                    session.removeHistoryEntry(entry.sourceID)
+                }
+                if let host = LibraryPolicy.deletionHost(for: entry) {
+                    Button("删除此站点的历史记录", role: .destructive) {
+                        onRequestDeleteHost(host)
+                    }
+                }
+            }
         }
     }
 
     private func historyRow(_ entry: HistoryEntry) -> some View {
-        Button {
-            open(entry.url)
+        let rowID = rowIDPrefix.isEmpty
+            ? "history-row-\(entry.id)"
+            : "\(rowIDPrefix)-history-\(entry.id)"
+        return Button {
+            onOpen(entry.url)
         } label: {
             LibraryRow(
                 title: entry.title,
@@ -217,7 +357,8 @@ struct LibrarySheet: View {
                 trailing: timeLabel(entry.visitedAt)
             )
         }
-        .accessibilityIdentifier("history-row-\(entry.id)")
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(rowID)
         .swipeActions(edge: .trailing) {
             Button("删除", role: .destructive) {
                 session.removeHistoryEntry(entry.id)
@@ -227,56 +368,21 @@ struct LibrarySheet: View {
             Button("删除这条记录", role: .destructive) {
                 session.removeHistoryEntry(entry.id)
             }
-            Button("删除此站点的历史记录", role: .destructive) {
-                let host = URLPolicy.rawHost(entry.url)
-                if !host.isEmpty {
-                    historyHostDeletion = HistoryHostDeletionRequest(host: host)
+            let host = URLPolicy.rawHost(entry.url)
+            if !host.isEmpty {
+                Button("删除此站点的历史记录", role: .destructive) {
+                    onRequestDeleteHost(host)
                 }
             }
         }
     }
 
-    private var historyGroups: [HistoryGroup] {
-        let calendar = Calendar.current
-        var today: [HistoryEntry] = []
-        var yesterday: [HistoryEntry] = []
-        var earlier: [HistoryEntry] = []
-        for entry in session.history.sorted(by: { $0.visitedAt > $1.visitedAt }) {
-            let date = Date(timeIntervalSince1970: entry.visitedAt)
-            if calendar.isDateInToday(date) {
-                today.append(entry)
-            } else if calendar.isDateInYesterday(date) {
-                yesterday.append(entry)
-            } else {
-                earlier.append(entry)
-            }
-        }
-        return [
-            HistoryGroup(id: "today", title: "今天", entries: today),
-            HistoryGroup(id: "yesterday", title: "昨天", entries: yesterday),
-            HistoryGroup(id: "earlier", title: "更早", entries: earlier)
-        ].filter { !$0.entries.isEmpty }
-    }
-
-    private func open(_ url: String) {
-        session.openInActiveTab(url)
-        dismiss()
-    }
-
     private func timeLabel(_ timestamp: TimeInterval) -> String {
         Date(timeIntervalSince1970: timestamp).formatted(date: .omitted, time: .shortened)
     }
-
-    private func emptyState(_ text: String) -> some View {
-        ContentUnavailableView(
-            text,
-            systemImage: session.libraryTab == .bookmarks ? "bookmark" : "clock"
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
 }
 
-private struct LibraryRow: View {
+struct LibraryRow: View {
     let title: String
     let subtitle: String
     let trailing: String?

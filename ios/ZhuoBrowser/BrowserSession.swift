@@ -20,6 +20,7 @@ final class BrowserSession: ObservableObject {
     @Published var showsSettings = false
     @Published var settingsInitialSection: SettingsSection? = nil
     @Published var showsDownloads = false
+    @Published var downloadNotice: DownloadNotice?
     @Published var showsArticles = false
     @Published var pendingArticleSelectionID: String? = nil
     @Published var showsShare = false
@@ -71,6 +72,7 @@ final class BrowserSession: ObservableObject {
 
     var permissionReply: ((Bool) -> Void)?
     var controllers: [String: TabController] = [:]
+    var popupOpeners: [String: String] = [:]
     var privateStore = WKWebsiteDataStore.nonPersistent()
     var recentlyClosedTabs: [BrowserTab] = []
     var disposableReaderTabIDs: Set<String> = []
@@ -81,8 +83,25 @@ final class BrowserSession: ObservableObject {
     var deferredSiteIconRequests: [String: (pageURL: String, declaredURL: String)] = [:]
     var tabThumbnailTokens: [String: UUID] = [:]
     var lastWebProcessTerminationAt: [String: TimeInterval] = [:]
+    var privateDownloadTaskIDs: Set<String> = []
+    var downloadNoticeGeneration = 0
     var cancellables: Set<AnyCancellable> = []
     var resumePromptGeneration = 0
+
+    var canActivateConsentedServices: Bool {
+        settings.privacyConsentAccepted && settings.onboardingCompleted
+    }
+
+    var visibleDownloadNotice: DownloadNotice? {
+        guard let notice = downloadNotice,
+              DownloadPolicy.shouldShowNotice(
+                  isPrivateTab: activeTab?.isPrivate == true,
+                  showsDownloads: showsDownloads
+              ) else {
+            return nil
+        }
+        return notice
+    }
 
     var activeTab: BrowserTab? {
         tab(activeTabID)
@@ -239,11 +258,18 @@ final class BrowserSession: ObservableObject {
 
     private func configureSubStores(settings loadedSettings: BrowserSettings) {
         downloads.configure(settings: loadedSettings)
+        downloads.onFileNameResolved = { [weak self] task in
+            self?.refreshDownloadNoticeFileName(task)
+        }
         downloads.onCompletion = { [weak self] task in
-            self?.flash("\(task.fileName) 下载完成")
+            guard let self else { return }
+            let isPrivate = self.privateDownloadTaskIDs.remove(task.id) != nil
+            self.presentDownloadNotice(task: task, kind: .completed, isPrivateTab: isPrivate)
         }
         downloads.onFailure = { [weak self] task in
-            self?.flash("\(task.fileName) 下载失败")
+            guard let self else { return }
+            let isPrivate = self.privateDownloadTaskIDs.remove(task.id) != nil
+            self.presentDownloadNotice(task: task, kind: .failed, isPrivateTab: isPrivate)
         }
         downloads.objectWillChange
             .receive(on: RunLoop.main)
@@ -276,12 +302,31 @@ final class BrowserSession: ObservableObject {
         mutate(&tabs[index])
     }
 
+    func activateConsentedServices() async {
+        guard canActivateConsentedServices else { return }
+        await pro.activate()
+        if settings.blockAds && RemoteRuleStore.shouldUpdate(lastUpdatedAt: settings.rulesLastUpdatedAt) {
+            updateRemoteRules(manual: false)
+        }
+        refreshSiteIcons()
+    }
+
+    func refreshConsentedForegroundServices() async {
+        guard canActivateConsentedServices else { return }
+        await pro.refreshForForeground()
+    }
+
     func openInActiveTab(_ raw: String) {
         let address = URLPolicy.normalizeAddress(
             raw,
             engine: settings.searchEngine,
             customTemplate: settings.customSearchTemplate
         )
+        cancelPrompts(forTabID: activeTabID)
+        if URLPolicy.isHomeURL(address) {
+            returnTabToHome(activeTabID)
+            return
+        }
         let usesDesktop = effectiveSiteControl(for: address).desktopUserAgentEnabled
         prepareNavigation(tabID: activeTabID, to: address)
         update(tabID: activeTabID) { tab in
@@ -290,10 +335,6 @@ final class BrowserSession: ObservableObject {
             tab.loadError = .none
             tab.lastVisitedAt = Date().timeIntervalSince1970
             tab.isDesktop = usesDesktop
-        }
-        if URLPolicy.isHomeURL(address) {
-            persist()
-            return
         }
         if let controller = controllers[activeTabID] {
             controller.applyUserAgent(isDesktop: usesDesktop)
@@ -304,6 +345,29 @@ final class BrowserSession: ObservableObject {
             controllers[current.id] = controller
             controller.load(address)
             trimLive()
+        }
+        persist()
+    }
+
+    func returnTabToHome(_ tabID: String) {
+        cancelPrompts(forTabID: tabID)
+        prepareNavigation(tabID: tabID, to: URLPolicy.homeURL)
+        controllers[tabID]?.webView.stopLoading()
+        controllers[tabID] = nil
+        clearPopupOpeners(forTabID: tabID)
+        update(tabID: tabID) { tab in
+            tab.url = URLPolicy.homeURL
+            tab.failedURL = ""
+            tab.loadError = .none
+            tab.lastVisitedAt = Date().timeIntervalSince1970
+            tab.isDesktop = false
+            tab.isLoading = false
+            tab.progress = 0
+            tab.canGoBack = false
+            tab.canGoForward = false
+            tab.securityState = .unknown
+            tab.isReader = false
+            tab.title = tab.isPrivate ? "无痕" : "新标签页"
         }
         persist()
     }
@@ -430,12 +494,79 @@ final class BrowserSession: ObservableObject {
         telemetryContext()
     }
 
+    func telemetryContextForTab(_ tabID: String? = nil) -> TelemetryContext {
+        telemetryContext(tabID: tabID)
+    }
+
     private func telemetryContext(tabID: String? = nil) -> TelemetryContext {
         let target = tabID.flatMap { tab($0) } ?? activeTab
         return TelemetryContext(
             consentAccepted: settings.privacyConsentAccepted,
             enabled: settings.telemetryEnabled,
             isPrivate: target?.isPrivate == true
+        )
+    }
+
+    func beginDownload(_ download: WKDownload, sourceURL: String, isPrivate: Bool) {
+        let task = downloads.begin(download, sourceURL: sourceURL)
+        if isPrivate {
+            privateDownloadTaskIDs.insert(task.id)
+        }
+        presentDownloadNotice(task: task, kind: .started, isPrivateTab: isPrivate)
+    }
+
+    func presentDownloadNotice(
+        task: DownloadTask,
+        kind: DownloadNoticeKind,
+        isPrivateTab: Bool? = nil,
+        autoDismissDelay: TimeInterval? = nil
+    ) {
+        let suppressedByPrivacy = isPrivateTab ?? (activeTab?.isPrivate == true)
+        guard DownloadPolicy.shouldShowNotice(
+            isPrivateTab: suppressedByPrivacy,
+            showsDownloads: showsDownloads
+        ) else {
+            return
+        }
+        downloadNoticeGeneration += 1
+        let generation = downloadNoticeGeneration
+        let notice = DownloadNotice(taskID: task.id, fileName: task.fileName, kind: kind)
+        downloadNotice = notice
+        let delay = autoDismissDelay ?? kind.autoDismissDelaySeconds
+        if let delay {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self,
+                      self.downloadNoticeGeneration == generation,
+                      self.downloadNotice?.id == notice.id else {
+                    return
+                }
+                self.downloadNotice = nil
+            }
+        }
+    }
+
+    func openDownloadsFromNotice() {
+        dismissDownloadNotice()
+        showsDownloads = true
+    }
+
+    func dismissDownloadNotice() {
+        downloadNoticeGeneration += 1
+        downloadNotice = nil
+    }
+
+    private func refreshDownloadNoticeFileName(_ task: DownloadTask) {
+        guard let current = downloadNotice,
+              current.taskID == task.id,
+              current.kind == .started,
+              current.fileName != task.fileName else {
+            return
+        }
+        downloadNotice = DownloadNotice(
+            id: current.id,
+            taskID: task.id,
+            fileName: task.fileName,
+            kind: .started
         )
     }
 
@@ -558,8 +689,16 @@ final class BrowserSession: ObservableObject {
             popupConfiguration: configuration
         )
         controllers[popup.id] = controller
+        popupOpeners[popup.id] = sourceTabID
         selectTab(popup.id)
         return controller.webView
+    }
+
+    func clearPopupOpeners(forTabID id: String) {
+        popupOpeners.removeValue(forKey: id)
+        for (popupID, openerID) in popupOpeners where openerID == id {
+            popupOpeners.removeValue(forKey: popupID)
+        }
     }
 
     func closePopupTab(_ id: String) {
@@ -569,6 +708,7 @@ final class BrowserSession: ObservableObject {
 
     func handleWebProcessTerminated(tabID: String) {
         cancelPrompts(forTabID: tabID)
+        TelemetryService.shared.reportWebProcessCrash(context: telemetryContext(tabID: tabID))
         let now = Date().timeIntervalSince1970
         let previous = lastWebProcessTerminationAt[tabID] ?? 0
         lastWebProcessTerminationAt[tabID] = now
@@ -578,7 +718,7 @@ final class BrowserSession: ObservableObject {
         if now - previous < 5 {
             update(tabID: tabID) { tab in
                 tab.isLoading = false
-                tab.loadError = .unknown
+                tab.loadError = .crash
                 tab.failedURL = current.displayAddressURL
             }
             flash("网页渲染进程异常中断，请点击重试")
@@ -654,7 +794,8 @@ final class BrowserSession: ObservableObject {
             limit: limit ?? settings.liveWebViewLimit,
             requiredTabIDs: isSplitActive
                 ? [paneState.primaryTabID, paneState.secondaryTabID].compactMap { $0 }
-                : []
+                : [],
+            popupOpeners: popupOpeners
         )
         for id in Array(controllers.keys) where !SessionPolicy.isTabLive(live, id) {
             if let controller = controllers[id], let url = controller.webView.url?.absoluteString {
@@ -667,6 +808,7 @@ final class BrowserSession: ObservableObject {
                 }
             }
             cancelPrompts(forTabID: id)
+            clearPopupOpeners(forTabID: id)
             capturePageState(id)
             controllers[id] = nil
         }
@@ -753,7 +895,13 @@ final class BrowserSession: ObservableObject {
 
     // MARK: - Persistence
 
-    func persistSettings() {
+    func persistSettings(markingUpdated: Bool = false) {
+        if markingUpdated {
+            settings.settingsUpdatedAt = max(
+                settings.settingsUpdatedAt + 1,
+                Int64(Date().timeIntervalSince1970 * 1000)
+            )
+        }
         persistence.save(settings, for: .settings)
     }
 

@@ -37,7 +37,8 @@ enum SessionPolicy {
         tabs: [BrowserTab],
         activeTabID: String,
         limit: Int,
-        requiredTabIDs: [String] = []
+        requiredTabIDs: [String] = [],
+        popupOpeners: [String: String] = [:]
     ) -> [String] {
         let available = Set(tabs.filter { !URLPolicy.isHomeURL($0.url) }.map(\.id))
         var ids = requiredTabIDs.filter(available.contains)
@@ -54,6 +55,18 @@ enum SessionPolicy {
             }
             if !URLPolicy.isHomeURL(tab.url), !ids.contains(tab.id) {
                 ids.append(tab.id)
+            }
+        }
+        if !popupOpeners.isEmpty {
+            var index = 0
+            while index < ids.count {
+                let liveID = ids[index]
+                if let openerID = popupOpeners[liveID],
+                   available.contains(openerID),
+                   !ids.contains(openerID) {
+                    ids.append(openerID)
+                }
+                index += 1
             }
         }
         return ids

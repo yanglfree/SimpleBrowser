@@ -2,11 +2,13 @@ import SwiftUI
 import UIKit
 
 struct NativeHomeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sites: [QuickSite]
     let settings: BrowserSettings
     let backgroundImage: UIImage?
     let siteIcons: [String: UIImage]
     let onOpen: (String) -> Void
+    var hidePageSettings: Bool = false
     var onAdd: () -> Void = {}
     var onEdit: (QuickSite) -> Void = { _ in }
     var onRemove: (QuickSite) -> Void = { _ in }
@@ -39,14 +41,30 @@ struct NativeHomeView: View {
                     .allowsHitTesting(false)
             }
             GeometryReader { layoutProxy in
+                let size = layoutProxy.size
+                let isWide = Double(size.width) >= AdaptiveWorkspacePolicy.mediumMinimumWidth
+                let columnsCount = QuickSitePolicy.gridColumnCount(
+                    width: Double(size.width),
+                    height: Double(size.height)
+                )
+                let tileSize = CGFloat(QuickSitePolicy.tileSize(width: Double(size.width)))
+                let tileCornerRadius = CGFloat(QuickSitePolicy.tileCornerRadius(width: Double(size.width)))
                 ScrollView {
                     VStack(spacing: 24) {
-                        header
+                        if !hidePageSettings {
+                            header
+                        }
                         if settings.quickSitesEnabled {
-                            siteGrid(columnsCount: layoutProxy.size.width >= 600 ? 5 : 4)
+                            siteGrid(
+                                columnsCount: columnsCount,
+                                isWide: isWide,
+                                tileSize: tileSize,
+                                tileCornerRadius: tileCornerRadius
+                            )
+                            .padding(.top, hidePageSettings ? 28 : 0)
                         }
                     }
-                    .frame(maxWidth: 680)
+                    .frame(maxWidth: isWide ? 680 : 460)
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 32)
                 }
@@ -93,8 +111,15 @@ struct NativeHomeView: View {
         .padding(.top, 16)
     }
 
-    private func siteGrid(columnsCount: Int) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: columnsCount)
+    private func siteGrid(
+        columnsCount: Int,
+        isWide: Bool,
+        tileSize: CGFloat,
+        tileCornerRadius: CGFloat
+    ) -> some View {
+        let columnSpacing: CGFloat = isWide ? 16 : 12
+        let rowSpacing: CGFloat = isWide ? 22 : 18
+        let columns = Array(repeating: GridItem(.flexible(), spacing: columnSpacing), count: columnsCount)
         return VStack(alignment: .trailing, spacing: 10) {
             if isEditingQuickSites {
                 Button("完成") {
@@ -115,33 +140,43 @@ struct NativeHomeView: View {
                 .accessibilityIdentifier("quick-site-edit-done")
             }
 
-            LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(visibleSites) { site in
-                    quickSiteTile(site)
-                }
-
-                if sites.count < QuickSitePolicy.maximumCount {
-                    Button(action: onAdd) {
-                        VStack(spacing: 8) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(primaryText)
-                                .frame(width: 48, height: 48)
-                                .background(
-                                    settings.homeBackgroundEnabled
-                                        ? AnyShapeStyle(DesignTokens.homeChromeBackground)
-                                        : AnyShapeStyle(DesignTokens.surfaceSubtle),
-                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                )
-                            Text("添加")
-                                .font(.system(size: 12))
-                                .foregroundStyle(primaryText)
-                        }
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isEditingQuickSites || reduceMotion)) { timeline in
+                let phase = timeline.date.timeIntervalSinceReferenceDate * 16.0
+                LazyVGrid(columns: columns, spacing: rowSpacing) {
+                    ForEach(Array(visibleSites.enumerated()), id: \.element.id) { index, site in
+                        let angle = QuickSitePolicy.wiggleAngle(
+                            index: index,
+                            phase: phase,
+                            isEditing: isEditingQuickSites,
+                            reduceMotion: reduceMotion
+                        )
+                        quickSiteTile(site, isWide: isWide, tileSize: tileSize, cornerRadius: tileCornerRadius)
+                            .rotationEffect(.degrees(angle))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isEditingQuickSites)
-                    .opacity(isEditingQuickSites ? 0.45 : 1)
-                    .accessibilityIdentifier("quick-site-add")
+
+                    if sites.count < QuickSitePolicy.maximumCount {
+                        Button(action: onAdd) {
+                            VStack(spacing: isWide ? 10 : 8) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: isWide ? 23 : 18, weight: .semibold))
+                                    .foregroundStyle(primaryText)
+                                    .frame(width: tileSize, height: tileSize)
+                                    .background(
+                                        settings.homeBackgroundEnabled
+                                            ? AnyShapeStyle(DesignTokens.homeChromeBackground)
+                                            : AnyShapeStyle(DesignTokens.surfaceSubtle),
+                                        in: RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
+                                    )
+                                Text("添加")
+                                    .font(.system(size: isWide ? 13.5 : 12))
+                                    .foregroundStyle(primaryText)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isEditingQuickSites)
+                        .opacity(isEditingQuickSites ? 0.45 : 1)
+                        .accessibilityIdentifier("quick-site-add")
+                    }
                 }
             }
         }
@@ -153,12 +188,17 @@ struct NativeHomeView: View {
     }
 
     @ViewBuilder
-    private func quickSiteTile(_ site: QuickSite) -> some View {
+    private func quickSiteTile(
+        _ site: QuickSite,
+        isWide: Bool,
+        tileSize: CGFloat,
+        cornerRadius: CGFloat
+    ) -> some View {
         if isEditingQuickSites {
-            quickSiteTileContent(site)
+            quickSiteTileContent(site, isWide: isWide, tileSize: tileSize, cornerRadius: cornerRadius)
                 .draggable(site.id) {
-                    siteLabel(site)
-                        .frame(width: 88)
+                    siteLabel(site, isWide: isWide, tileSize: tileSize, cornerRadius: cornerRadius)
+                        .frame(width: isWide ? 108 : 88)
                         .padding(10)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
@@ -168,7 +208,7 @@ struct NativeHomeView: View {
                     return true
                 }
         } else {
-            quickSiteTileContent(site)
+            quickSiteTileContent(site, isWide: isWide, tileSize: tileSize, cornerRadius: cornerRadius)
                 .highPriorityGesture(
                     LongPressGesture(minimumDuration: 0.45).onEnded { _ in
                         withAnimation(.easeInOut(duration: 0.18)) {
@@ -179,7 +219,12 @@ struct NativeHomeView: View {
         }
     }
 
-    private func quickSiteTileContent(_ site: QuickSite) -> some View {
+    private func quickSiteTileContent(
+        _ site: QuickSite,
+        isWide: Bool,
+        tileSize: CGFloat,
+        cornerRadius: CGFloat
+    ) -> some View {
         ZStack(alignment: .topTrailing) {
             Button {
                 if isEditingQuickSites {
@@ -188,7 +233,7 @@ struct NativeHomeView: View {
                     onOpen(site.url)
                 }
             } label: {
-                siteLabel(site)
+                siteLabel(site, isWide: isWide, tileSize: tileSize, cornerRadius: cornerRadius)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("quick-site-\(site.id)")
@@ -212,29 +257,34 @@ struct NativeHomeView: View {
         .accessibilityAction(named: "移除") { onRemove(site) }
     }
 
-    private func siteLabel(_ site: QuickSite) -> some View {
+    private func siteLabel(
+        _ site: QuickSite,
+        isWide: Bool,
+        tileSize: CGFloat,
+        cornerRadius: CGFloat
+    ) -> some View {
         let colorIndex = ((site.colorIndex % tileColors.count) + tileColors.count) % tileColors.count
-        return VStack(spacing: 8) {
+        return VStack(spacing: isWide ? 10 : 8) {
             if let image = siteIcons[URLPolicy.rawHost(site.url)] {
-                SiteIconThumbnail(image: image, size: 48, cornerRadius: 14)
+                SiteIconThumbnail(image: image, size: tileSize, cornerRadius: cornerRadius)
             } else if let theme = QuickSiteSemanticPolicy.theme(title: site.title, url: site.url) {
                 Image(systemName: theme.systemImageName)
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: isWide ? 24 : 19, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
+                    .frame(width: tileSize, height: tileSize)
                     .background(
                         Color(hex: theme.backgroundHex),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     )
             } else {
                 Text(site.badge)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: isWide ? 23 : 18, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(tileColors[colorIndex], in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(width: tileSize, height: tileSize)
+                    .background(tileColors[colorIndex], in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
             Text(site.title)
-                .font(.system(size: 13))
+                .font(.system(size: isWide ? 14 : 13))
                 .foregroundStyle(primaryText)
                 .lineLimit(1)
         }

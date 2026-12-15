@@ -62,4 +62,22 @@ final class PopupConfigurationTests: XCTestCase {
 
         XCTAssertEqual(configuration.userContentController.userScripts.count, scriptCount)
     }
+
+    func testElementFullscreenIsEnabledInConfiguration() {
+        let configuration = WebKernel.makeConfiguration(
+            isPrivate: false,
+            dataStore: .nonPersistent(),
+            blockAds: false,
+            minimumFontSize: 14
+        )
+        XCTAssertTrue(configuration.preferences.isElementFullscreenEnabled)
+
+        let inherited = WKWebViewConfiguration()
+        WebKernel.configure(inherited, blockAds: false, minimumFontSize: 14, inheritsUserContent: true)
+        XCTAssertTrue(inherited.preferences.isElementFullscreenEnabled)
+    }
+
+    func testDesktopUserAgentUsesChrome132() {
+        XCTAssertTrue(WebKernel.desktopUserAgent.contains("Chrome/132.0.0.0"))
+    }
 }

@@ -54,4 +54,33 @@ final class QuickSitePolicyTests: XCTestCase {
         XCTAssertEqual(updated.first?.id, "new")
         XCTAssertTrue(updated.prefix(6).contains(where: { $0.id == "new" }))
     }
+
+    func testWideScreenHomeLayoutScalesTilesAndHidesPageSettings() {
+        XCTAssertFalse(QuickSitePolicy.hidesPageSettings(width: 599))
+        XCTAssertTrue(QuickSitePolicy.hidesPageSettings(width: 600))
+
+        XCTAssertEqual(QuickSitePolicy.gridColumnCount(width: 390, height: 844), 4)
+        XCTAssertEqual(QuickSitePolicy.gridColumnCount(width: 768, height: 1024), 5)
+        XCTAssertEqual(QuickSitePolicy.gridColumnCount(width: 1024, height: 768), 6)
+
+        XCTAssertEqual(QuickSitePolicy.tileSize(width: 390), 48)
+        XCTAssertEqual(QuickSitePolicy.tileSize(width: 768), 62.4, accuracy: 0.001)
+        XCTAssertEqual(QuickSitePolicy.tileCornerRadius(width: 390), 14)
+        XCTAssertEqual(QuickSitePolicy.tileCornerRadius(width: 768), 18)
+    }
+
+    func testEditModeWiggleRespectsEditingStateAndReduceMotion() {
+        XCTAssertEqual(
+            QuickSitePolicy.wiggleAngle(index: 0, phase: 1.0, isEditing: false, reduceMotion: false),
+            0
+        )
+        XCTAssertEqual(
+            QuickSitePolicy.wiggleAngle(index: 0, phase: 1.0, isEditing: true, reduceMotion: true),
+            0
+        )
+        let first = QuickSitePolicy.wiggleAngle(index: 0, phase: 1.0, isEditing: true, reduceMotion: false)
+        let second = QuickSitePolicy.wiggleAngle(index: 1, phase: 1.0, isEditing: true, reduceMotion: false)
+        XCTAssertNotEqual(first, 0)
+        XCTAssertNotEqual(first, second)
+    }
 }

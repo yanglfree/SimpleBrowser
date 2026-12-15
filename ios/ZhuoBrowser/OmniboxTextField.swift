@@ -123,6 +123,7 @@ struct OmniboxTextField: UIViewRepresentable {
         }
 
         func textFieldShouldReturn(_ field: UITextField) -> Bool {
+            parent.text = field.text ?? ""
             parent.onSubmit()
             return true
         }

@@ -121,6 +121,7 @@ struct ProPaywallView: View {
                     Button("重新加载") {
                         Task { await session.pro.fetchProducts() }
                     }
+                    .disabled(session.pro.isPurchasing || session.pro.isLoadingProducts)
                     .accessibilityIdentifier("pro-retry-products")
                 }
                 .frame(maxWidth: .infinity)
@@ -167,10 +168,12 @@ struct ProPaywallView: View {
                 Button("恢复购买") {
                     Task { _ = await session.pro.restorePurchases() }
                 }
+                .disabled(session.pro.isPurchasing)
                 .accessibilityIdentifier("pro-restore")
                 Button("管理订阅") {
                     Task { await session.pro.manageSubscriptions() }
                 }
+                .disabled(session.pro.isPurchasing)
                 .accessibilityIdentifier("pro-manage-subscription")
             }
             .font(.system(size: 13, weight: .medium))

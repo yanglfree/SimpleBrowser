@@ -124,6 +124,7 @@ struct BrowserSettings: Equatable {
     var searchEngine: SearchEngine = .bing
     var customSearchTemplate: String = ""
     var blockAds: Bool = true
+    var blockTrackers: Bool = true
     var searchSuggestionsEnabled: Bool = false
     var gesturesEnabled: Bool = true
     var gestureActionsEnabled: Bool = true
@@ -158,6 +159,7 @@ struct BrowserSettings: Equatable {
     var ruleStrength: RuleStrength = .standard
     var siteControls: [SiteControl] = []
     var rulesLastUpdatedAt: TimeInterval = 0
+    var settingsUpdatedAt: Int64 = 0
 
     var searchEngineLabel: String {
         switch searchEngine {
@@ -169,7 +171,7 @@ struct BrowserSettings: Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case searchEngine, customSearchTemplate, blockAds, searchSuggestionsEnabled
+        case searchEngine, customSearchTemplate, blockAds, blockTrackers, searchSuggestionsEnabled
         case gesturesEnabled, gestureActionsEnabled, gestureTabSwitchEnabled
         case gestureBlockingEnabled, autoHideToolbarEnabled, telemetryEnabled
         case privacyConsentAccepted, onboardingCompleted, appearance
@@ -182,13 +184,14 @@ struct BrowserSettings: Equatable {
         case minimumFontSize, siteZoomRatios
         case defaultUserAgentPreference, siteUserAgentPreferences
         case webDarkMode, webDarkModeExcludedHosts
-        case ruleStrength, siteControls, rulesLastUpdatedAt
+        case ruleStrength, siteControls, rulesLastUpdatedAt, settingsUpdatedAt
     }
 
     init(
         searchEngine: SearchEngine = .bing,
         customSearchTemplate: String = "",
         blockAds: Bool = true,
+        blockTrackers: Bool? = nil,
         searchSuggestionsEnabled: Bool = false,
         gesturesEnabled: Bool = true,
         gestureActionsEnabled: Bool = true,
@@ -222,11 +225,13 @@ struct BrowserSettings: Equatable {
         webDarkModeExcludedHosts: [String] = [],
         ruleStrength: RuleStrength = .standard,
         siteControls: [SiteControl] = [],
-        rulesLastUpdatedAt: TimeInterval = 0
+        rulesLastUpdatedAt: TimeInterval = 0,
+        settingsUpdatedAt: Int64 = 0
     ) {
         self.searchEngine = searchEngine
         self.customSearchTemplate = Self.normalizedSearchTemplate(customSearchTemplate)
         self.blockAds = blockAds
+        self.blockTrackers = blockTrackers ?? blockAds
         self.searchSuggestionsEnabled = searchSuggestionsEnabled
         self.gesturesEnabled = gesturesEnabled
         self.gestureActionsEnabled = gestureActionsEnabled
@@ -259,10 +264,11 @@ struct BrowserSettings: Equatable {
         self.defaultUserAgentPreference = defaultUserAgentPreference
         self.siteUserAgentPreferences = WebAppearancePolicy.normalizedUserAgentPreferences(siteUserAgentPreferences)
         self.webDarkMode = webDarkMode
-        self.webDarkModeExcludedHosts = WebAppearancePolicy.normalizedHosts(webDarkModeExcludedHosts)
+        self.webDarkModeExcludedHosts = Self.normalizedExcludedHosts(webDarkModeExcludedHosts)
         self.ruleStrength = ruleStrength
         self.siteControls = BlockingPolicy.normalizedSiteControls(siteControls)
         self.rulesLastUpdatedAt = max(0, rulesLastUpdatedAt)
+        self.settingsUpdatedAt = max(0, settingsUpdatedAt)
     }
 
     init(from decoder: Decoder) throws {
@@ -272,6 +278,7 @@ struct BrowserSettings: Equatable {
             try container.decodeIfPresent(String.self, forKey: .customSearchTemplate) ?? ""
         )
         blockAds = try container.decodeIfPresent(Bool.self, forKey: .blockAds) ?? true
+        blockTrackers = try container.decodeIfPresent(Bool.self, forKey: .blockTrackers) ?? blockAds
         searchSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .searchSuggestionsEnabled) ?? false
         gesturesEnabled = try container.decodeIfPresent(Bool.self, forKey: .gesturesEnabled) ?? true
         gestureActionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .gestureActionsEnabled) ?? true
@@ -345,7 +352,7 @@ struct BrowserSettings: Equatable {
             ) ?? []
         )
         webDarkMode = try container.decodeIfPresent(WebDarkModePreference.self, forKey: .webDarkMode) ?? .system
-        webDarkModeExcludedHosts = WebAppearancePolicy.normalizedHosts(
+        webDarkModeExcludedHosts = Self.normalizedExcludedHosts(
             try container.decodeIfPresent([String].self, forKey: .webDarkModeExcludedHosts) ?? []
         )
         ruleStrength = try container.decodeIfPresent(RuleStrength.self, forKey: .ruleStrength) ?? .standard
@@ -356,6 +363,10 @@ struct BrowserSettings: Equatable {
             0,
             try container.decodeIfPresent(TimeInterval.self, forKey: .rulesLastUpdatedAt) ?? 0
         )
+        settingsUpdatedAt = max(
+            0,
+            try container.decodeIfPresent(Int64.self, forKey: .settingsUpdatedAt) ?? 0
+        )
     }
 
     func encode(to encoder: Encoder) throws {
@@ -363,6 +374,7 @@ struct BrowserSettings: Equatable {
         try container.encode(searchEngine, forKey: .searchEngine)
         try container.encode(Self.normalizedSearchTemplate(customSearchTemplate), forKey: .customSearchTemplate)
         try container.encode(blockAds, forKey: .blockAds)
+        try container.encode(blockTrackers, forKey: .blockTrackers)
         try container.encode(searchSuggestionsEnabled, forKey: .searchSuggestionsEnabled)
         try container.encode(gesturesEnabled, forKey: .gesturesEnabled)
         try container.encode(gestureActionsEnabled, forKey: .gestureActionsEnabled)
@@ -400,12 +412,13 @@ struct BrowserSettings: Equatable {
         )
         try container.encode(webDarkMode, forKey: .webDarkMode)
         try container.encode(
-            WebAppearancePolicy.normalizedHosts(webDarkModeExcludedHosts),
+            Self.normalizedExcludedHosts(webDarkModeExcludedHosts),
             forKey: .webDarkModeExcludedHosts
         )
         try container.encode(ruleStrength, forKey: .ruleStrength)
         try container.encode(BlockingPolicy.normalizedSiteControls(siteControls), forKey: .siteControls)
         try container.encode(max(0, rulesLastUpdatedAt), forKey: .rulesLastUpdatedAt)
+        try container.encode(max(0, settingsUpdatedAt), forKey: .settingsUpdatedAt)
     }
 
     static func clampedQuickSiteLimit(_ value: Int) -> Int {
@@ -441,6 +454,12 @@ struct BrowserSettings: Equatable {
     static func normalizedSearchTemplate(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty || trimmed.contains("%s") ? trimmed : ""
+    }
+
+    static func normalizedExcludedHosts(_ hosts: [String]) -> [String] {
+        WebAppearancePolicy.normalizedHosts(
+            hosts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        )
     }
 }
 

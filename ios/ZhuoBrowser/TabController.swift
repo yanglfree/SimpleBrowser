@@ -12,6 +12,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let ownsUserContentController: Bool
     private var installedRuleLists: Set<String>
     private var navigationStartedAt: TimeInterval?
+    private var kvoObservations: [NSKeyValueObservation] = []
 
     init(
         tab: BrowserTab,
@@ -75,6 +76,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        setupObservers()
         applyUserAgent(isDesktop: tab.isDesktop)
         applyWebAppearance(for: tab.url)
         if !isPopup && !URLPolicy.isHomeURL(tab.url) {
@@ -84,10 +86,121 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     deinit {
+        kvoObservations.forEach { $0.invalidate() }
+        kvoObservations.removeAll()
         // Handlers are deliberately left in place: a popup shares this controller, and
         // its handler wrappers only hold weak references, so removing them here would
         // silently blind a popup whose opener was closed first.
         TabControllerRegistry.shared.remove(webView)
+    }
+
+    private func setupObservers() {
+        kvoObservations = [
+            webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
+                let rawProgress = webView.estimatedProgress
+                DispatchQueue.main.async {
+                    guard let self, let session = self.session,
+                          let current = session.tab(self.id),
+                          !URLPolicy.isHomeURL(current.url),
+                          Self.shouldApplyObservedProgress(rawProgress, isLoading: current.isLoading) else {
+                        return
+                    }
+                    let nextProgress = Self.clampedProgress(rawProgress)
+                    if current.progress != nextProgress {
+                        session.update(tabID: self.id) { tab in
+                            tab.progress = nextProgress
+                        }
+                    }
+                }
+            },
+            webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
+                let rawURL = webView.url?.absoluteString
+                let hasOnlySecureContent = webView.hasOnlySecureContent
+                DispatchQueue.main.async {
+                    guard let self, let session = self.session,
+                          let current = session.tab(self.id),
+                          Self.shouldSyncObservedURL(rawURL, currentTabURL: current.url),
+                          let observedURL = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                        return
+                    }
+                    let nextSecurity = SiteSecurityPolicy.state(
+                        for: observedURL,
+                        hasOnlySecureContent: hasOnlySecureContent
+                    )
+                    if current.url != observedURL || current.securityState != nextSecurity {
+                        session.update(tabID: self.id) { tab in
+                            tab.url = observedURL
+                            tab.securityState = nextSecurity
+                        }
+                    }
+                }
+            },
+            webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
+                let rawTitle = webView.title
+                DispatchQueue.main.async {
+                    guard let self, let session = self.session,
+                          let current = session.tab(self.id),
+                          !URLPolicy.isHomeURL(current.url),
+                          let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !title.isEmpty,
+                          current.title != title else {
+                        return
+                    }
+                    session.update(tabID: self.id) { tab in
+                        tab.title = title
+                    }
+                }
+            },
+            webView.observe(\.canGoBack, options: [.new]) { [weak self] webView, _ in
+                let nextCanGoBack = webView.canGoBack
+                DispatchQueue.main.async {
+                    guard let self, let session = self.session,
+                          let current = session.tab(self.id),
+                          !URLPolicy.isHomeURL(current.url),
+                          current.canGoBack != nextCanGoBack else {
+                        return
+                    }
+                    session.update(tabID: self.id) { tab in
+                        tab.canGoBack = nextCanGoBack
+                    }
+                }
+            },
+            webView.observe(\.canGoForward, options: [.new]) { [weak self] webView, _ in
+                let nextCanGoForward = webView.canGoForward
+                DispatchQueue.main.async {
+                    guard let self, let session = self.session,
+                          let current = session.tab(self.id),
+                          !URLPolicy.isHomeURL(current.url),
+                          current.canGoForward != nextCanGoForward else {
+                        return
+                    }
+                    session.update(tabID: self.id) { tab in
+                        tab.canGoForward = nextCanGoForward
+                    }
+                }
+            }
+        ]
+    }
+
+    static func clampedProgress(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(1, max(0, value))
+    }
+
+    static func shouldApplyObservedProgress(_ value: Double, isLoading: Bool) -> Bool {
+        guard isLoading else { return false }
+        return value.isFinite
+    }
+
+    static func shouldSyncObservedURL(_ rawURL: String?, currentTabURL: String) -> Bool {
+        guard let trimmed = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed.lowercased() != "about:blank",
+              !URLPolicy.isHomeURL(trimmed),
+              !URLPolicy.isHomeURL(currentTabURL) else {
+            return false
+        }
+        return true
     }
 
     func load(_ raw: String, rewriteDesktop: Bool = true) {
@@ -108,12 +221,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab.isReader = false
         }
         if URLPolicy.isHomeURL(address) {
-            webView.stopLoading()
-            session?.update(tabID: id) { tab in
-                tab.isLoading = false
-                tab.canGoBack = false
-                tab.canGoForward = webView.canGoForward
-                tab.title = tab.isPrivate ? "无痕" : "新标签页"
+            if let session {
+                session.returnTabToHome(id)
+            } else {
+                webView.stopLoading()
             }
             return
         }
@@ -129,7 +240,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             webView.goBack()
             return
         }
-        load(URLPolicy.homeURL)
+        if let session {
+            session.returnTabToHome(id)
+        } else {
+            load(URLPolicy.homeURL)
+        }
     }
 
     func goForward() {
@@ -217,7 +332,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
-    func applyReader(settings: ReaderSettings, completion: @escaping (Bool) -> Void) {
+    func applyReader(
+        settings: ReaderSettings,
+        reportTelemetry: Bool = true,
+        completion: @escaping (Bool) -> Void
+    ) {
         let theme = ReaderTheme.theme(for: settings.paper)
         let script = ReaderScripts.apply(
             fontSize: settings.fontSize,
@@ -227,10 +346,17 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             titleColor: theme.title,
             accentColor: theme.accent
         )
-        webView.evaluateJavaScript(script) { result, _ in
+        webView.evaluateJavaScript(script) { [weak self] result, _ in
             let payload = Self.jsonObject(from: result)
             let status = payload?["status"] as? String
+            let report = ReaderExtractionReport.parse(from: result)
             DispatchQueue.main.async {
+                if reportTelemetry, let self, let session = self.session {
+                    TelemetryService.shared.reportReaderExtraction(
+                        report,
+                        context: session.telemetryContextForTab(self.id)
+                    )
+                }
                 completion(status == "reader")
             }
         }
@@ -362,6 +488,17 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                         popups: Self.integer(payload["popups"]),
                         cookieBanners: Self.integer(payload["cookieBanners"])
                     )
+                    DispatchQueue.main.async {
+                        self.session?.recordObservedBlocking(tabID: self.id, url: rawURL, stats: stats)
+                    }
+                }
+            }
+            if let shadowScript = ContentBlocker.shared.shadowCosmeticScript(for: rawURL) {
+                webView.evaluateJavaScript(shadowScript) { [weak self] result, _ in
+                    guard let self, let payload = Self.jsonObject(from: result) else { return }
+                    let hidden = Self.integer(payload["hidden"])
+                    guard hidden > 0 else { return }
+                    let stats = BlockStats(ads: hidden)
                     DispatchQueue.main.async {
                         self.session?.recordObservedBlocking(tabID: self.id, url: rawURL, stats: stats)
                     }
@@ -572,6 +709,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             host: challenge.protectionSpace.host,
             realm: challenge.protectionSpace.realm ?? "",
             isRetry: challenge.previousFailureCount > 0,
+            isPrivate: isPrivate,
             completion: completionHandler
         )
         session.presentHttpAuth(auth)
@@ -646,17 +784,24 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        session?.downloads.begin(download, sourceURL: navigationResponse.response.url?.absoluteString ?? "")
-        session?.flash("已开始下载")
+        session?.beginDownload(
+            download,
+            sourceURL: navigationResponse.response.url?.absoluteString ?? "",
+            isPrivate: isPrivate
+        )
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        session?.downloads.begin(download, sourceURL: navigationAction.request.url?.absoluteString ?? "")
-        session?.flash("已开始下载")
+        session?.beginDownload(
+            download,
+            sourceURL: navigationAction.request.url?.absoluteString ?? "",
+            isPrivate: isPrivate
+        )
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         navigationStartedAt = ProcessInfo.processInfo.systemUptime
+        session?.cancelPrompts(forTabID: id)
         session?.invalidateTabThumbnail(tabID: id)
         session?.resetObservedBlocking(tabID: id)
         session?.update(tabID: id) { tab in

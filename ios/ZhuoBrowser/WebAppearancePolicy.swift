@@ -4,7 +4,8 @@ enum WebAppearancePolicy {
     static let supportedZoomPercents = [75, 90, 100, 110, 125, 150]
 
     static func host(for rawURL: String) -> String {
-        guard let host = URLComponents(string: rawURL)?.host?.lowercased() else {
+        guard !URLPolicy.isHomeURL(rawURL),
+              let host = URLComponents(string: rawURL)?.host?.lowercased() else {
             return ""
         }
         return host
@@ -34,7 +35,13 @@ enum WebAppearancePolicy {
     }
 
     static func normalizedHosts(_ hosts: [String]) -> [String] {
-        Array(Set(hosts.map { $0.lowercased() }.filter { !$0.isEmpty })).sorted()
+        Array(
+            Set(
+                hosts
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                    .filter { !$0.isEmpty }
+            )
+        ).sorted()
     }
 
     static func normalizedUserAgentPreferences(

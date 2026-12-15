@@ -30,6 +30,7 @@ enum AdaptiveWorkspacePolicy {
     static let mediumMinimumWidth = 600.0
     static let expandedMinimumWidth = 840.0
     static let desktopMinimumWidth = 1_440.0
+    static let desktopBookmarkBarHeight = 34.0
     static let articleInspectorWidth = 320.0
     static let articleReaderMaximumWidth = 760.0
 
@@ -79,6 +80,18 @@ enum AdaptiveWorkspacePolicy {
 
     static func showsDesktopTabStrip(width: Double) -> Bool {
         BrowserLayoutClass.resolve(width: width) == .desktop
+    }
+
+    static func showsDesktopBookmarkBar(
+        width: Double,
+        isFullscreen: Bool = false,
+        bookmarkCount: Int
+    ) -> Bool {
+        showsDesktopTabStrip(width: width) && !isFullscreen && bookmarkCount > 0
+    }
+
+    static func usesWideActionMenu(width: Double) -> Bool {
+        BrowserLayoutClass.resolve(width: width) != .compact
     }
 
     static func desktopTabWidth(

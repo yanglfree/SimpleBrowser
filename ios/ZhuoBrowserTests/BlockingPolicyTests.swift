@@ -196,4 +196,46 @@ final class BlockingPolicyTests: XCTestCase {
 
         XCTAssertEqual(restored, BlockStats(ads: 2, trackers: 1, malicious: 0, popups: 3, cookieBanners: 4))
     }
+
+    func testSiteControlUpdatedAtDefaultsAndRoundTrips() throws {
+        let legacyData = #"{"host":"example.com","darkMode":1}"#.data(using: .utf8)!
+        let legacy = try JSONDecoder().decode(SiteControl.self, from: legacyData)
+        XCTAssertEqual(legacy.updatedAt, 0)
+
+        let stamped = SiteControl(host: "example.com", darkMode: .enabled, updatedAt: 1_700_000_000_000)
+        let roundTripped = try JSONDecoder().decode(SiteControl.self, from: JSONEncoder().encode(stamped))
+        XCTAssertEqual(roundTripped, stamped)
+        XCTAssertEqual(roundTripped.updatedAt, 1_700_000_000_000)
+    }
+
+    func testEffectiveControlUsesBlockTrackersIndependentlyWhenConfigured() {
+        let settings = BrowserSettings(blockAds: true, blockTrackers: false)
+        let effective = BlockingPolicy.effectiveControl(for: "https://example.com", settings: settings)
+        XCTAssertTrue(effective.networkBlockingEnabled)
+        XCTAssertFalse(effective.trackerBlockingEnabled)
+        XCTAssertTrue(effective.cosmeticCleanupEnabled)
+    }
+
+    func testCosmeticShadowPolicyExtractsHostRulesAndGeneratesScript() throws {
+        let supplement = """
+        [
+          {"trigger":{"url-filter":"^https?://assets\\\\.msn\\\\.com/ads"},"action":{"type":"block"}},
+          {"trigger":{"url-filter":".*","if-domain":["*msn.cn","*msn.com"]},"action":{"type":"css-display-none","selector":"csm-card[card-type=\\"nativead\\"]"}},
+          {"trigger":{"url-filter":".*","if-domain":["*msn.cn","*msn.com"]},"action":{"type":"css-display-none","selector":"csm-native-ad-card"}}
+        ]
+        """
+        let rules = CosmeticShadowPolicy.extractCosmeticRules(fromSupplementJSON: supplement)
+        XCTAssertEqual(rules.count, 2)
+        XCTAssertEqual(rules[0].domains, ["msn.cn", "msn.com"])
+
+        let selectors = CosmeticShadowPolicy.selectors(for: "https://www.msn.cn/zh-cn/feed", rules: rules)
+        XCTAssertEqual(selectors, ["csm-card[card-type=\"nativead\"]", "csm-native-ad-card"])
+        XCTAssertTrue(CosmeticShadowPolicy.selectors(for: "https://example.com", rules: rules).isEmpty)
+
+        let script = try XCTUnwrap(CosmeticShadowPolicy.shadowCosmeticScript(selectors: selectors))
+        XCTAssertTrue(script.contains("attachShadow"))
+        XCTAssertTrue(script.contains("__minimalBrowserCosmeticRules"))
+        XCTAssertTrue(script.contains("csm-native-ad-card"))
+        XCTAssertNil(CosmeticShadowPolicy.shadowCosmeticScript(selectors: []))
+    }
 }

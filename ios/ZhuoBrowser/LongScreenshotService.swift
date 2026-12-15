@@ -71,14 +71,31 @@ struct LongScreenshotResult {
 
 @MainActor
 enum LongScreenshotService {
-    private static let measureHeightScript = """
-    Math.max(
-      document.body ? document.body.scrollHeight : 0,
-      document.documentElement ? document.documentElement.scrollHeight : 0,
-      document.scrollingElement ? document.scrollingElement.scrollHeight : 0,
-      window.innerHeight || 0
-    )
+    private static let heightMeasurementExpression = """
+    (function() {
+      var body = document.body;
+      var html = document.documentElement;
+      var scrollingEl = document.scrollingElement;
+      var reader = document.getElementById('__mb-reader');
+      var main = document.querySelector('main, article, [role="main"], #app, #root, .article');
+      return Math.max(
+        body ? body.scrollHeight : 0,
+        body ? body.offsetHeight : 0,
+        html ? html.clientHeight : 0,
+        html ? html.scrollHeight : 0,
+        html ? html.offsetHeight : 0,
+        scrollingEl ? scrollingEl.scrollHeight : 0,
+        scrollingEl ? scrollingEl.offsetHeight : 0,
+        reader ? reader.scrollHeight : 0,
+        reader ? reader.offsetHeight : 0,
+        main ? main.scrollHeight : 0,
+        main ? main.offsetHeight : 0,
+        window.innerHeight || 0
+      );
+    })()
     """
+
+    static let measureHeightScript = heightMeasurementExpression
 
     private static let prepareScript = """
     (function() {
@@ -106,14 +123,7 @@ enum LongScreenshotService {
           }
         } catch (_) {}
       }
-      var body = document.body;
-      var html = document.documentElement;
-      return Math.max(
-        body ? body.scrollHeight : 0,
-        html ? html.scrollHeight : 0,
-        document.scrollingElement ? document.scrollingElement.scrollHeight : 0,
-        window.innerHeight || 0
-      );
+      return \(heightMeasurementExpression);
     })()
     """
 

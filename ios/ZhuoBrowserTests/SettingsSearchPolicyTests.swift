@@ -40,4 +40,14 @@ final class SettingsSearchPolicyTests: XCTestCase {
     func testUnknownQueryHasNoVisibleSection() {
         XCTAssertTrue(SettingsSearchPolicy.visibleSections(for: "quantum banana").isEmpty)
     }
+
+    func testRowLevelMatchingDistinguishesRowsWithinSameSection() {
+        let appearanceEntries = SettingsSearchPolicy.entries.filter { $0.section == .appearance }
+        let matched = appearanceEntries.filter { SettingsSearchPolicy.matches($0, query: "最小字号") }
+        XCTAssertEqual(matched.map(\.label), ["网页最小字号"])
+
+        let downloadEntries = SettingsSearchPolicy.entries.filter { $0.section == .downloads }
+        let wifiMatched = downloadEntries.filter { SettingsSearchPolicy.matches($0, query: "Wi-Fi") }
+        XCTAssertEqual(wifiMatched.map(\.label), ["仅 Wi-Fi 下载"])
+    }
 }

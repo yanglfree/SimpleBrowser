@@ -84,6 +84,28 @@ enum ProEntitlementPolicy {
         return entitlement.verifiedAt > 0
             && nowMilliseconds - entitlement.verifiedAt <= cacheLifetimeMilliseconds
     }
+
+    static func resolveAccountChange(
+        current: ProEntitlement?,
+        cloudEntitlement: ProEntitlement?,
+        isLoggedIn: Bool,
+        nowMilliseconds: TimeInterval
+    ) -> ProEntitlement? {
+        let isCloudSourced = current?.source.hasPrefix("cloud_") == true
+        if !isLoggedIn {
+            return isCloudSourced ? nil : current
+        }
+        if let current,
+           !isCloudSourced,
+           current.isCurrentlyActive(nowMilliseconds: nowMilliseconds) {
+            return current
+        }
+        if let cloudEntitlement,
+           cloudEntitlement.isCurrentlyActive(nowMilliseconds: nowMilliseconds) {
+            return cloudEntitlement
+        }
+        return isCloudSourced ? nil : current
+    }
 }
 
 struct ProPaywallSelection: Equatable {

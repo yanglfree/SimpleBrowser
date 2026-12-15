@@ -80,4 +80,31 @@ final class WebPromptModelsTests: XCTestCase {
         }
         XCTAssertEqual(canceledDispositions, [.cancelAuthenticationChallenge])
     }
+
+    func testHttpAuthPrivateModeUsesNonePersistence() {
+        var credentials: [URLCredential?] = []
+        let privateAuth = PendingHttpAuth(
+            tabID: "t1",
+            host: "example.com",
+            realm: "Private",
+            isRetry: false,
+            isPrivate: true
+        ) { _, credential in
+            credentials.append(credential)
+        }
+        privateAuth.submit(username: "u", password: "p")
+        XCTAssertEqual(credentials.first??.persistence, URLCredential.Persistence.none)
+
+        let normalAuth = PendingHttpAuth(
+            tabID: "t2",
+            host: "example.com",
+            realm: "Public",
+            isRetry: false,
+            isPrivate: false
+        ) { _, credential in
+            credentials.append(credential)
+        }
+        normalAuth.submit(username: "u", password: "p")
+        XCTAssertEqual(credentials.last??.persistence, URLCredential.Persistence.forSession)
+    }
 }

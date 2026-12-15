@@ -325,4 +325,144 @@ final class ArticlePolicyTests: XCTestCase {
         XCTAssertEqual(r2.map { text.distance(from: text.startIndex, to: $0.lowerBound) }, 13)
         XCTAssertEqual(r3.map { text.distance(from: text.startIndex, to: $0.lowerBound) }, 26)
     }
+
+    func testMultiTermAndCanonicalURLSearch() {
+        var article = savedArticle(searchText: "swift concurrency guide")
+        article.canonicalUrl = "https://canonical.swift.org/concurrency"
+        article.notes = [ArticleNote(id: "n1", text: "actor isolation", createdAt: 1, updatedAt: 1)]
+
+        XCTAssertEqual(ArticlePolicy.filtered([article], query: "isolation swift", scope: .all).map(\.id), [article.id])
+        XCTAssertEqual(ArticlePolicy.filtered([article], query: "canonical.swift.org", scope: .all).map(\.id), [article.id])
+        XCTAssertTrue(ArticlePolicy.filtered([article], query: "swift nonexistent", scope: .all).isEmpty)
+    }
+
+    func testDocumentHTMLUsesHighlightAttributeSelectorAndNormalizesFragments() {
+        let doc = ArticleStore.documentHTML(title: "Test", author: "Author", body: "<article><p>Body</p></article>")
+        XCTAssertTrue(doc.contains("mark[data-article-highlight]"))
+        XCTAssertFalse(doc.contains("mark[data-zhuo]"))
+
+        let extracted = ArticleStore.extractedBodyHTMLForSync(from: doc)
+        XCTAssertEqual(extracted, "<article><p>Body</p></article>")
+
+        let wrappedFragment = ArticleStore.normalizedSyncedDocumentHTML(
+            html: "<article><p>From Harmony</p></article>",
+            title: "Harmony Article",
+            author: "Writer"
+        )
+        XCTAssertTrue(wrappedFragment.contains("<!doctype html>"))
+        XCTAssertTrue(wrappedFragment.contains("Harmony Article"))
+        XCTAssertTrue(wrappedFragment.contains("<article><p>From Harmony</p></article>"))
+
+        // Already wrapped document is not double-wrapped
+        XCTAssertEqual(ArticleStore.normalizedSyncedDocumentHTML(html: doc, title: "Test", author: "Author"), doc)
+    }
+
+    @MainActor
+    func testSyncedBundleUpdatesSearchTextAndDeleteRecordsTombstone() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("article-sync-bundle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ArticleStore(rootDirectory: root)
+
+        let syncedArticle = SavedArticle(
+            id: "sync-1",
+            sourceUrl: "https://example.com/sync-1",
+            canonicalUrl: "https://example.com/sync-1",
+            title: "Synced Title",
+            author: "Sync Author",
+            excerpt: "short",
+            searchText: "short",
+            createdAt: 100,
+            updatedAt: 200,
+            quality: .complete
+        )
+        store.replaceArticlesFromSync([syncedArticle])
+        store.writeSyncedBundle(
+            for: "sync-1",
+            html: "<article><p>Full synced paragraph for search indexing</p></article>",
+            markdown: "Full synced paragraph for search indexing",
+            text: "Full synced paragraph for search indexing"
+        )
+
+        XCTAssertEqual(store.articles.first?.searchText, "Full synced paragraph for search indexing")
+        XCTAssertNotNil(store.articles.first?.bundleSha256)
+        let htmlURL = try XCTUnwrap(store.htmlURL(for: syncedArticle))
+        let htmlContent = try String(contentsOf: htmlURL, encoding: .utf8)
+        XCTAssertTrue(htmlContent.contains("<!doctype html>"))
+        XCTAssertTrue(htmlContent.contains("Synced Title"))
+
+        try await store.delete("sync-1")
+        XCTAssertTrue(store.articles.isEmpty)
+        XCTAssertEqual(store.tombstones.map(\.id), ["sync-1"])
+        XCTAssertEqual(store.tombstones.first?.canonicalUrl, "https://example.com/sync-1")
+    }
+
+    @MainActor
+    func testSaveReplacingIDReplacesFailedRecordAcrossRedirect() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("article-replace-id-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ArticleStore(rootDirectory: root)
+
+        let failed = try await store.saveFailure(
+            url: "http://example.com/old-url",
+            title: "Failed Page",
+            failure: .loadFailed,
+            message: "Network timeout"
+        )
+        let redirectedSnapshot = snapshot(
+            url: "https://example.com/redirected-canonical",
+            text: String(repeating: "recovered body content ", count: 6)
+        )
+        let saved = try await store.save(redirectedSnapshot, replacingID: failed.id)
+
+        XCTAssertEqual(store.articles.count, 1)
+        XCTAssertEqual(saved.id, failed.id)
+        XCTAssertEqual(saved.canonicalUrl, "https://example.com/redirected-canonical")
+        XCTAssertEqual(saved.quality, .complete)
+        XCTAssertEqual(saved.failure, .none)
+    }
+
+    @MainActor
+    func testPortableExportIncludesMetadataAnnotationsAndMissingImageFallback() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("article-export-parity-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ArticleStore(rootDirectory: root)
+
+        let bodyText = String(repeating: "exported content ", count: 6)
+        var snap = snapshot(url: "https://example.com/export-post", text: bodyText)
+        snap.html = "<article><p>\(bodyText)</p><img src=\"images/image-0.png\"></article>"
+        snap.markdown = "\(bodyText)\n\n![](images/image-0.png)"
+        let saved = try await store.save(snap)
+        store.updateMetadata(saved.id, tags: ["Swift", "iOS"], topics: ["Mobile"])
+        store.addNote(saved.id, text: "Exported note item")
+        store.addHighlight(saved.id, selection: ArticleHighlightSelection(quote: "exported content", prefix: "", suffix: ""))
+
+        let updated = try XCTUnwrap(store.articles.first { $0.id == saved.id })
+        let mdURL = try store.exportURL(for: updated, format: .markdown)
+        let md = try String(contentsOf: mdURL, encoding: .utf8)
+        XCTAssertTrue(md.contains("# Title"))
+        XCTAssertTrue(md.contains("Source: https://example.com/export-post"))
+        XCTAssertTrue(md.contains("Author: Author"))
+        XCTAssertTrue(md.contains("Tags: Swift, iOS"))
+        XCTAssertTrue(md.contains("Topics: Mobile"))
+        XCTAssertTrue(md.contains("## Notes"))
+        XCTAssertTrue(md.contains("- Exported note item"))
+        XCTAssertTrue(md.contains("## Highlights"))
+        XCTAssertTrue(md.contains("> exported content"))
+
+        let htmlURL = try store.exportURL(for: updated, format: .html)
+        let html = try String(contentsOf: htmlURL, encoding: .utf8)
+        XCTAssertTrue(html.contains("<aside data-zhuoyue-annotations>"))
+        XCTAssertTrue(html.contains("Exported note item"))
+        XCTAssertTrue(html.contains(ArticleExportFormatter.missingImageDataURL))
+    }
+
+    func testReadingPositionHandlesRatioAndCrossPlatformPixelOffsets() {
+        XCTAssertEqual(ArticlePolicy.resolvedReadingScrollOffset(position: 0.5, scrollableHeight: 1000), 500, accuracy: 0.01)
+        XCTAssertEqual(ArticlePolicy.resolvedReadingScrollOffset(position: 420, scrollableHeight: 1000), 420, accuracy: 0.01)
+        XCTAssertEqual(ArticlePolicy.resolvedReadingScrollOffset(position: 2500, scrollableHeight: 1000), 1000, accuracy: 0.01)
+        XCTAssertEqual(ArticlePolicy.resolvedReadingScrollOffset(position: -5, scrollableHeight: 1000), 0, accuracy: 0.01)
+
+        XCTAssertTrue(OfflineArticleReader.scrollRestorationScript(for: 0.72).contains("* 0.72"))
+        XCTAssertTrue(OfflineArticleReader.scrollRestorationScript(for: 1200).contains("Math.min(maxScroll, 1200.0)"))
+    }
 }

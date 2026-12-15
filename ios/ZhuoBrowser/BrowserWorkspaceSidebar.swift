@@ -40,6 +40,15 @@ struct BrowserWorkspaceSidebar: View {
     var onOpenBeside: (String) -> Void = { _ in }
     var onOpenWindow: (String) -> Void = { _ in }
 
+    @State private var bookmarkQuery = ""
+    @State private var historyQuery = ""
+    @State private var selectedBookmarkFolderID: String? = nil
+    @State private var editingSavedItem: SavedItem?
+    @State private var historyHostDeletion: HistoryHostDeletionRequest?
+
+    @MainActor
+    private static var rememberedHistoryQueries: [ObjectIdentifier: String] = [:]
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 3) {
@@ -77,6 +86,22 @@ struct BrowserWorkspaceSidebar: View {
         .background(DesignTokens.pageBackground)
         .overlay(alignment: .leading) {
             Rectangle().fill(DesignTokens.border).frame(width: 1)
+        }
+        .sheet(item: $editingSavedItem) { item in
+            SavedItemEditSheet(item: item)
+                .environmentObject(session)
+                .presentationDetents([.medium])
+        }
+        .alert(item: $historyHostDeletion) { request in
+            historyHostDeletionAlert(for: request.host) {
+                session.removeHistory(forHost: request.host)
+            }
+        }
+        .onAppear {
+            historyQuery = Self.rememberedHistoryQueries[ObjectIdentifier(session)] ?? ""
+        }
+        .onChange(of: historyQuery) { _, next in
+            Self.rememberedHistoryQueries[ObjectIdentifier(session)] = next
         }
         .accessibilityIdentifier("browser-sidebar")
     }
@@ -163,19 +188,57 @@ struct BrowserWorkspaceSidebar: View {
     }
 
     private var bookmarksPanel: some View {
-        VStack(spacing: 0) {
-            sidebarHeader("书签", count: visibleSavedItems.count)
-            if visibleSavedItems.isEmpty {
-                emptyState("还没有书签", symbol: "bookmark")
-            } else {
-                List(visibleSavedItems) { item in
-                    Button {
-                        session.openInActiveTab(item.url)
-                    } label: {
-                        sidebarRow(item.title, subtitle: URLPolicy.displayHost(item.url), symbol: "bookmark")
+        let baseItems = session.activeTab?.isPrivate == true ? [] : session.savedItems
+        let items = LibraryPolicy.filteredSavedItems(
+            baseItems,
+            folderID: selectedBookmarkFolderID,
+            query: bookmarkQuery
+        )
+        let emptyMessage = LibraryPolicy.bookmarkEmptyMessage(
+            totalBookmarkCount: baseItems.count,
+            folderID: selectedBookmarkFolderID,
+            query: bookmarkQuery
+        )
+        return VStack(spacing: 0) {
+            sidebarHeader("书签", count: baseItems.count)
+            LibrarySearchBar(
+                text: $bookmarkQuery,
+                placeholder: "搜索书签标题或网址",
+                identifier: "sidebar-bookmarks-search"
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+
+            if !baseItems.isEmpty && !session.bookmarkFolders.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Button("全部") { selectedBookmarkFolderID = nil }
+                            .buttonStyle(.borderedProminent)
+                            .tint(selectedBookmarkFolderID == nil ? DesignTokens.accent : DesignTokens.surfaceSubtle)
+                        ForEach(session.bookmarkFolders) { folder in
+                            Button(folder.name) {
+                                selectedBookmarkFolderID = selectedBookmarkFolderID == folder.id ? nil : folder.id
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(selectedBookmarkFolderID == folder.id ? DesignTokens.accent : DesignTokens.textSecondary)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("sidebar-bookmark-\(item.id)")
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                }
+            }
+
+            if items.isEmpty {
+                emptyState(emptyMessage, symbol: "bookmark")
+            } else {
+                List(items) { item in
+                    LibraryBookmarkRow(
+                        item: item,
+                        identifier: "sidebar-bookmark-\(item.id)",
+                        onOpen: { session.openInActiveTab(item.url) },
+                        onEdit: { editingSavedItem = item },
+                        onDelete: { session.removeSavedItem(item.id) }
+                    )
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -184,23 +247,29 @@ struct BrowserWorkspaceSidebar: View {
     }
 
     private var historyPanel: some View {
-        VStack(spacing: 0) {
-            sidebarHeader("历史", count: visibleHistory.count)
-            if visibleHistory.isEmpty {
-                emptyState("还没有历史记录", symbol: "clock")
-            } else {
-                List(visibleHistory) { entry in
-                    Button {
-                        session.openInActiveTab(entry.url)
-                    } label: {
-                        sidebarRow(entry.title, subtitle: URLPolicy.displayHost(entry.url), symbol: "clock")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("sidebar-history-\(entry.id)")
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-            }
+        let entries = session.activeTab?.isPrivate == true ? [] : session.history
+        let saved = session.activeTab?.isPrivate == true ? [] : session.savedItems
+        return VStack(spacing: 0) {
+            sidebarHeader("历史", count: entries.count)
+            LibrarySearchBar(
+                text: $historyQuery,
+                placeholder: "搜索历史或书签",
+                identifier: "sidebar-history-search"
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+
+            LibraryHistoryListView(
+                history: entries,
+                savedItems: saved,
+                query: historyQuery,
+                rowIDPrefix: "sidebar",
+                onOpen: { url in
+                    session.openInActiveTab(url)
+                },
+                onEditBookmark: { editingSavedItem = $0 },
+                onRequestDeleteHost: { historyHostDeletion = HistoryHostDeletionRequest(host: $0) }
+            )
         }
     }
 
@@ -260,16 +329,6 @@ struct BrowserWorkspaceSidebar: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(24)
-    }
-
-    private var visibleSavedItems: [SavedItem] {
-        session.activeTab?.isPrivate == true ? [] : Array(session.savedItems.prefix(50))
-    }
-
-    private var visibleHistory: [HistoryEntry] {
-        session.activeTab?.isPrivate == true
-            ? []
-            : Array(session.history.sorted { $0.visitedAt > $1.visitedAt }.prefix(50))
     }
 
     private var visibleTabs: [BrowserTab] {

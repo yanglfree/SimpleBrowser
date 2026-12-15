@@ -36,6 +36,8 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.com.youdroid.zhuobrowser
+        com.apple.developer.applesignin:
+          - Default
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.youdroid.zhuobrowser

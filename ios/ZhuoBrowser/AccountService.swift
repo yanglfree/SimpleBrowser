@@ -149,6 +149,39 @@ private final class IosOAuthCoordinator: NSObject, ASAuthorizationControllerDele
     }
 }
 
+enum AppleSignInErrorClassification: Equatable {
+    case cancelled
+    case fallbackToWebOAuth
+}
+
+enum AppleSignInPolicy {
+    static func classifyNativeError(_ error: Error) -> AppleSignInErrorClassification {
+        let nsError = error as NSError
+        if nsError.domain == ASAuthorizationError.errorDomain,
+           nsError.code == ASAuthorizationError.canceled.rawValue {
+            return .cancelled
+        }
+        if let authError = error as? ASAuthorizationError, authError.code == .canceled {
+            return .cancelled
+        }
+        return .fallbackToWebOAuth
+    }
+
+    static func persistToken(
+        _ token: String,
+        defaults: UserDefaults,
+        fallbackKey: String,
+        saveToKeychain: (String) -> Bool
+    ) -> Bool {
+        if saveToKeychain(token) {
+            defaults.removeObject(forKey: fallbackKey)
+            return true
+        }
+        defaults.set(token, forKey: fallbackKey)
+        return false
+    }
+}
+
 @MainActor
 final class AccountService: ObservableObject {
     static let shared = AccountService()
@@ -296,10 +329,18 @@ final class AccountService: ObservableObject {
             }
             return await performAuthPost(path: "/api/auth/oauth/native", body: body, bearerToken: token)
         } catch {
+            if AppleSignInPolicy.classifyNativeError(error) == .cancelled {
+                return false
+            }
             do {
                 let ticket = try await oauth.performWebOAuth(provider: "apple", baseURL: Self.primaryBaseURL)
                 return await performAuthPost(path: "/api/auth/oauth/exchange", body: ["ticket": ticket])
             } catch let fallbackError {
+                let nsFallback = fallbackError as NSError
+                if nsFallback.domain == ASWebAuthenticationSessionError.errorDomain,
+                   nsFallback.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                    return false
+                }
                 errorMessage = fallbackError.localizedDescription
                 return false
             }
@@ -422,6 +463,11 @@ final class AccountService: ObservableObject {
                 case .yearly: return ProCatalog.yearlyProductID
                 }
             }()
+            let rawVerified = (ent["verifiedAt"] as? NSNumber)?.doubleValue ?? 0
+            let nowMs = Date().timeIntervalSince1970 * 1_000
+            let normalizedVerified = rawVerified > 0
+                ? (rawVerified < 10_000_000_000 ? rawVerified * 1_000 : rawVerified)
+                : nowMs
             let decoded = ProEntitlement(
                 active: true,
                 scope: ent["scope"] as? String ?? "pro",
@@ -429,7 +475,7 @@ final class AccountService: ObservableObject {
                 productID: resolvedProductID,
                 expiresAt: (ent["expiresAt"] as? NSNumber)?.doubleValue ?? 0,
                 source: ent["source"] as? String ?? "cloud_sync",
-                verifiedAt: (ent["verifiedAt"] as? NSNumber)?.doubleValue ?? (Date().timeIntervalSince1970 * 1000)
+                verifiedAt: normalizedVerified
             )
             cloudProEntitlement = decoded
             return decoded
@@ -514,8 +560,12 @@ final class AccountService: ObservableObject {
     }
 
     private func persistLocally(token: String, profile: CloudUserProfile) {
-        _ = IosAuthKeychain.saveToken(token)
-        defaults.set(token, forKey: tokenFallbackKey)
+        _ = AppleSignInPolicy.persistToken(
+            token,
+            defaults: defaults,
+            fallbackKey: tokenFallbackKey,
+            saveToKeychain: IosAuthKeychain.saveToken
+        )
         if let data = try? JSONEncoder().encode(profile) {
             defaults.set(data, forKey: profileKey)
         }

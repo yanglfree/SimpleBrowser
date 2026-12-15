@@ -108,4 +108,52 @@ final class AdaptiveWorkspacePolicyTests: XCTestCase {
         state.setPrimaryRatio(0.9)
         XCTAssertEqual(state.primaryRatio, 0.7)
     }
+
+    func testDesktopBookmarkBarAndWideActionMenuVisibility() {
+        XCTAssertFalse(AdaptiveWorkspacePolicy.showsDesktopBookmarkBar(width: 1_439, isFullscreen: false, bookmarkCount: 3))
+        XCTAssertFalse(AdaptiveWorkspacePolicy.showsDesktopBookmarkBar(width: 1_440, isFullscreen: true, bookmarkCount: 3))
+        XCTAssertFalse(AdaptiveWorkspacePolicy.showsDesktopBookmarkBar(width: 1_440, isFullscreen: false, bookmarkCount: 0))
+        XCTAssertTrue(AdaptiveWorkspacePolicy.showsDesktopBookmarkBar(width: 1_440, isFullscreen: false, bookmarkCount: 1))
+
+        XCTAssertFalse(AdaptiveWorkspacePolicy.usesWideActionMenu(width: 599))
+        XCTAssertTrue(AdaptiveWorkspacePolicy.usesWideActionMenu(width: 600))
+    }
+
+    func testOnboardingLayoutPolicyDetectsConstrainedHeightAndWideSplit() {
+        XCTAssertTrue(OnboardingLayoutPolicy.isHeightConstrained(width: 852, height: 393))
+        XCTAssertTrue(OnboardingLayoutPolicy.isHeightConstrained(width: 390, height: 500))
+        XCTAssertFalse(OnboardingLayoutPolicy.isHeightConstrained(width: 1_194, height: 834))
+
+        XCTAssertFalse(OnboardingLayoutPolicy.usesWideSplitLayout(width: 852, height: 393))
+        XCTAssertTrue(OnboardingLayoutPolicy.usesWideSplitLayout(width: 1_194, height: 834))
+    }
+
+    func testBrowserShortcutZoomStepsRespectBounds() {
+        XCTAssertEqual(BrowserShortcutZoomPolicy.steppedZoomPercent(current: 100, deltaSteps: 1), 110)
+        XCTAssertEqual(BrowserShortcutZoomPolicy.steppedZoomPercent(current: 100, deltaSteps: -1), 90)
+        XCTAssertEqual(BrowserShortcutZoomPolicy.steppedZoomPercent(current: 150, deltaSteps: 1), 150)
+        XCTAssertEqual(BrowserShortcutZoomPolicy.steppedZoomPercent(current: 75, deltaSteps: -1), 75)
+    }
+
+    func testBrowserCommandActionsPreserveBackwardCompatibleDefaults() {
+        let actions = BrowserCommandActions(
+            canReopenTab: true,
+            canReload: false,
+            canFind: false,
+            focusAddress: {},
+            newTab: {},
+            closeTab: {},
+            reopenTab: {},
+            nextTab: {},
+            previousTab: {},
+            reload: {},
+            find: {}
+        )
+        XCTAssertTrue(actions.canReopenTab)
+        XCTAssertFalse(actions.canGoBack)
+        XCTAssertFalse(actions.canGoForward)
+        XCTAssertFalse(actions.canBookmark)
+        XCTAssertFalse(actions.canSaveArticle)
+        XCTAssertFalse(actions.canZoom)
+    }
 }

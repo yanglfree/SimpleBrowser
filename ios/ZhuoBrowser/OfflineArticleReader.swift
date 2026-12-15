@@ -5,9 +5,11 @@ struct OfflineArticleReader: UIViewRepresentable {
     let article: SavedArticle
     let fileURL: URL
     var targetHighlightID: String? = nil
+    var highlightLocateNonce: Int = 0
     let onSelection: (ArticleHighlightSelection?) -> Void
     let onPositionChange: (Double) -> Void
     let onOpenExternal: (String) -> Void
+    var onHighlightLocateFailed: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -31,9 +33,21 @@ struct OfflineArticleReader: UIViewRepresentable {
         context.coordinator.parent = self
         if context.coordinator.loadedArticleID != article.id {
             context.coordinator.loadedArticleID = article.id
+            context.coordinator.restoredPosition = false
+            context.coordinator.lastLocateNonce = highlightLocateNonce
+            context.coordinator.lastHighlights = article.highlights
             webView.loadFileURL(fileURL, allowingReadAccessTo: fileURL.deletingLastPathComponent())
         } else {
-            context.coordinator.applyHighlights(in: webView, targetID: targetHighlightID)
+            let locateRequested = context.coordinator.lastLocateNonce != highlightLocateNonce
+            let highlightsChanged = context.coordinator.lastHighlights != article.highlights
+            if locateRequested || highlightsChanged {
+                context.coordinator.lastLocateNonce = highlightLocateNonce
+                context.coordinator.lastHighlights = article.highlights
+                context.coordinator.applyHighlights(
+                    in: webView,
+                    targetID: locateRequested ? targetHighlightID : nil
+                )
+            }
         }
     }
 
@@ -41,20 +55,42 @@ struct OfflineArticleReader: UIViewRepresentable {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "articleSelection")
     }
 
+    nonisolated static func scrollRestorationScript(for rawPosition: Double) -> String {
+        let normalized = ArticlePolicy.normalizedReadingPosition(rawPosition)
+        if normalized > 1.0 {
+            return "var maxScroll = Math.max(0, document.documentElement.scrollHeight - innerHeight); window.scrollTo(0, Math.min(maxScroll, \(normalized)));"
+        }
+        return "window.scrollTo(0, Math.max(0, (document.documentElement.scrollHeight - innerHeight) * \(min(normalized, 1.0))));"
+    }
+
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, UIScrollViewDelegate {
         var parent: OfflineArticleReader
         var loadedArticleID = ""
-        private var restoredPosition = false
+        var restoredPosition = false
+        var lastLocateNonce = 0
+        var lastHighlights: [ArticleHighlight] = []
 
         init(parent: OfflineArticleReader) {
             self.parent = parent
+            self.lastLocateNonce = parent.highlightLocateNonce
+            self.lastHighlights = parent.article.highlights
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            applyHighlights(in: webView, targetID: parent.targetHighlightID)
-            let position = min(max(parent.article.readingPosition, 0), 1)
-            webView.evaluateJavaScript("window.scrollTo(0, Math.max(0, (document.documentElement.scrollHeight - innerHeight) * \(position)));", completionHandler: nil)
-            restoredPosition = true
+            let initialTarget = (parent.targetHighlightID?.isEmpty == false) ? parent.targetHighlightID : nil
+            if let initialTarget {
+                applyHighlights(in: webView, targetID: initialTarget) { [weak self] in
+                    self?.restoredPosition = true
+                }
+                return
+            }
+            applyHighlights(in: webView, targetID: nil)
+            let script = OfflineArticleReader.scrollRestorationScript(for: parent.article.readingPosition)
+            webView.evaluateJavaScript(script) { [weak self] _, _ in
+                DispatchQueue.main.async {
+                    self?.restoredPosition = true
+                }
+            }
         }
 
         func webView(
@@ -91,7 +127,11 @@ struct OfflineArticleReader: UIViewRepresentable {
             parent.onPositionChange(Double(min(max(scrollView.contentOffset.y / scrollable, 0), 1)))
         }
 
-        func applyHighlights(in webView: WKWebView, targetID: String? = nil) {
+        func applyHighlights(
+            in webView: WKWebView,
+            targetID: String? = nil,
+            completion: (() -> Void)? = nil
+        ) {
             struct HighlightItem: Codable {
                 let id: String
                 let quote: String
@@ -104,7 +144,10 @@ struct OfflineArticleReader: UIViewRepresentable {
             guard let itemsData = try? JSONEncoder().encode(items),
                   let itemsJSON = String(data: itemsData, encoding: .utf8),
                   let targetData = try? JSONEncoder().encode(targetID ?? ""),
-                  let targetJSON = String(data: targetData, encoding: .utf8) else { return }
+                  let targetJSON = String(data: targetData, encoding: .utf8) else {
+                completion?()
+                return
+            }
 
             let script = """
             (function(items, target) {
@@ -206,7 +249,17 @@ struct OfflineArticleReader: UIViewRepresentable {
               return true;
             })(\(itemsJSON), \(targetJSON));
             """
-            webView.evaluateJavaScript(script, completionHandler: nil)
+            webView.evaluateJavaScript(script) { [weak self] result, error in
+                DispatchQueue.main.async {
+                    if let targetID, !targetID.isEmpty {
+                        let located = (result as? Bool) ?? ((result as? NSNumber)?.boolValue ?? false)
+                        if error != nil || !located {
+                            self?.parent.onHighlightLocateFailed?()
+                        }
+                    }
+                    completion?()
+                }
+            }
         }
     }
 }

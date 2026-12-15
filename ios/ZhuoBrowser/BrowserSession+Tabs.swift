@@ -100,6 +100,7 @@ extension BrowserSession {
             : activeTabID
         controllers[id] = nil
         cancelPrompts(forTabID: id)
+        clearPopupOpeners(forTabID: id)
         lastWebProcessTerminationAt[id] = nil
         removeTabThumbnail(tabID: id)
         tabBlockStats[id] = nil
@@ -234,6 +235,7 @@ extension BrowserSession {
             : activeTabID
         controllers[id] = nil
         cancelPrompts(forTabID: id)
+        clearPopupOpeners(forTabID: id)
         lastWebProcessTerminationAt[id] = nil
         removeTabThumbnail(tabID: id)
         tabBlockStats[id] = nil
@@ -274,6 +276,9 @@ extension BrowserSession {
         restored.progress = 0
         restored.canGoBack = false
         restored.canGoForward = false
+        restored.isDesktop = URLPolicy.isHomeURL(restored.url)
+            ? false
+            : effectiveSiteControl(for: restored.url).desktopUserAgentEnabled
         restored.lastVisitedAt = Date().timeIntervalSince1970
         tabs.append(restored)
         selectTab(restored.id)
@@ -335,12 +340,27 @@ extension BrowserSession {
             return
         }
         let idSet = Set(ids)
-        ids.forEach {
-            controllers[$0] = nil
-            cancelPrompts(forTabID: $0)
-            removeTabThumbnail(tabID: $0)
+        let closedTabs = tabs.filter { idSet.contains($0.id) && !$0.isPrivate }
+        if !closedTabs.isEmpty {
+            for closed in closedTabs.reversed() {
+                recentlyClosedTabs.insert(closed, at: 0)
+            }
+            recentlyClosedTabs = Array(recentlyClosedTabs.prefix(10))
+        }
+        for id in ids {
+            controllers[id] = nil
+            cancelPrompts(forTabID: id)
+            clearPopupOpeners(forTabID: id)
+            lastWebProcessTerminationAt[id] = nil
+            removeTabThumbnail(tabID: id)
+            tabBlockStats[id] = nil
+            blockEvents.removeAll { $0.tabID == id }
+            disposableReaderTabIDs.remove(id)
+            pendingArticleCaptureTabIDs.remove(id)
         }
         tabs.removeAll { idSet.contains($0.id) }
+        paneState.repair(existingTabIDs: existingTabIDs, fallbackTabID: activeTabID)
+        activeTabID = paneState.focusedTabID
         recyclePrivateStoreIfNeeded()
         persist()
         flash("已清理 \(ids.count) 个旧标签页")
@@ -362,6 +382,9 @@ extension BrowserSession {
             tab.progress = 0
             tab.canGoBack = false
             tab.canGoForward = false
+            tab.isDesktop = URLPolicy.isHomeURL(tab.url)
+                ? false
+                : effectiveSiteControl(for: tab.url).desktopUserAgentEnabled
             tab.lastVisitedAt = now
             return tab
         }
@@ -377,6 +400,7 @@ extension BrowserSession {
         cancelPrompts(forTabID: activeTabID)
         dismissPageResume()
         controllers.removeAll()
+        popupOpeners.removeAll()
         clearTabThumbnails()
         tabThumbnailTokens.removeAll()
         disposableReaderTabIDs.removeAll()

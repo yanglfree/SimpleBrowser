@@ -4,7 +4,7 @@ import WebKit
 enum WebKernel {
     static let desktopUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
-        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "(KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
 
     static let documentStartFiles = [
         "blocked-link-guard",
@@ -47,6 +47,7 @@ enum WebKernel {
     ) {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.allowsInlineMediaPlayback = true
+        configuration.preferences.isElementFullscreenEnabled = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.preferences.isFraudulentWebsiteWarningEnabled = true
         configuration.preferences.minimumFontSize = CGFloat(minimumFontSize)

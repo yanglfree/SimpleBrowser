@@ -1,8 +1,10 @@
+import CryptoKit
 import Foundation
 
 @MainActor
 final class ArticleStore: ObservableObject {
     @Published private(set) var articles: [SavedArticle] = []
+    @Published private(set) var tombstones: [ArticleTombstone] = []
     @Published private(set) var capturingURLs: Set<String> = []
 
     var allTags: [String] { articles.allTags }
@@ -10,6 +12,7 @@ final class ArticleStore: ObservableObject {
 
     private let rootDirectory: URL
     private let manifestURL: URL
+    private let tombstonesURL: URL
     private let ephemeralSession: URLSession
     private var mutationTail: Task<Void, Never>?
 
@@ -18,6 +21,7 @@ final class ArticleStore: ObservableObject {
             .appendingPathComponent("Articles", isDirectory: true)
         self.rootDirectory = base
         self.manifestURL = base.appendingPathComponent("manifest.json")
+        self.tombstonesURL = base.appendingPathComponent("tombstones.json")
         if let session {
             self.ephemeralSession = session
         } else {
@@ -69,12 +73,20 @@ final class ArticleStore: ObservableObject {
             let encoded = "data:\(mimeType(for: image.pathExtension));base64,\(data.base64EncodedString())"
             content = content.replacingOccurrences(of: "images/\(image.lastPathComponent)", with: encoded)
         }
-        try Data(content.utf8).write(to: finalURL, options: .atomic)
+        content = ArticleExportFormatter.replaceUnresolvedImagePaths(in: content)
+        let exported: String
+        switch format {
+        case .markdown:
+            exported = ArticleExportFormatter.markdownDocument(article: article, markdown: content)
+        case .html:
+            exported = ArticleExportFormatter.standaloneHtmlDocument(article: article, html: content)
+        }
+        try Data(exported.utf8).write(to: finalURL, options: .atomic)
         return finalURL
     }
 
     @discardableResult
-    func save(_ snapshot: ArticleCaptureSnapshot) async throws -> SavedArticle {
+    func save(_ snapshot: ArticleCaptureSnapshot, replacingID: String? = nil) async throws -> SavedArticle {
         let key = snapshot.canonicalUrl.isEmpty ? snapshot.sourceUrl : snapshot.canonicalUrl
         guard !capturingURLs.contains(key), !capturingURLs.contains(snapshot.sourceUrl) else {
             throw ArticleStoreError.captureInProgress
@@ -87,8 +99,10 @@ final class ArticleStore: ObservableObject {
         }
 
         return try await withMutation {
-            let existing = self.articles.first { $0.canonicalUrl == key || $0.sourceUrl == snapshot.sourceUrl }
-            let id = existing?.id ?? UUID().uuidString
+            let existing = replacingID.flatMap { targetID in
+                self.articles.first { $0.id == targetID }
+            } ?? self.articles.first { $0.canonicalUrl == key || $0.sourceUrl == snapshot.sourceUrl }
+            let id = existing?.id ?? replacingID ?? UUID().uuidString
             let directory = self.articleDirectory(id)
             let staging = self.rootDirectory.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
             let stagingImages = staging.appendingPathComponent("images", isDirectory: true)
@@ -123,7 +137,8 @@ final class ArticleStore: ObservableObject {
                     savedImageCount: imageResult.saved,
                     failedImageCount: imageResult.failed,
                     failure: .none,
-                    failureMessage: ""
+                    failureMessage: "",
+                    bundleSha256: nil
                 )
 
                 let backup = self.rootDirectory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true)
@@ -301,7 +316,7 @@ final class ArticleStore: ObservableObject {
 
     func updateReadingPosition(_ id: String, position: Double) {
         guard let index = articles.firstIndex(where: { $0.id == id }) else { return }
-        let clamped = min(max(position, 0), 1)
+        let clamped = min(max(position.isFinite ? position : 0, 0), 1)
         guard abs(articles[index].readingPosition - clamped) >= 0.01 else { return }
         articles[index].readingPosition = clamped
         try? persistManifest()
@@ -323,6 +338,7 @@ final class ArticleStore: ObservableObject {
     func delete(_ id: String) async throws {
         try await withMutation {
             guard let index = self.articles.firstIndex(where: { $0.id == id }) else { return }
+            let deletedArticle = self.articles[index]
             let directory = self.articleDirectory(id)
             let trash = self.rootDirectory.appendingPathComponent(".trash-\(UUID().uuidString)", isDirectory: true)
             let dirExists = FileManager.default.fileExists(atPath: directory.path)
@@ -330,14 +346,18 @@ final class ArticleStore: ObservableObject {
                 try? FileManager.default.moveItem(at: directory, to: trash)
             }
             let previousArticles = self.articles
+            let previousTombstones = self.tombstones
             self.articles.remove(at: index)
+            self.recordTombstone(for: deletedArticle)
             do {
                 try self.persistManifest()
+                try self.persistTombstones()
                 if dirExists {
                     try? FileManager.default.removeItem(at: trash)
                 }
             } catch {
                 self.articles = previousArticles
+                self.tombstones = previousTombstones
                 if dirExists {
                     try? FileManager.default.moveItem(at: trash, to: directory)
                 }
@@ -375,16 +395,32 @@ final class ArticleStore: ObservableObject {
     }
 
     private func restore() {
-        guard FileManager.default.fileExists(atPath: manifestURL.path),
-              let data = try? Data(contentsOf: manifestURL),
-              let decoded = try? JSONDecoder().decode([SavedArticle].self, from: data) else {
-            return
+        if FileManager.default.fileExists(atPath: manifestURL.path),
+           let data = try? Data(contentsOf: manifestURL),
+           let decoded = try? JSONDecoder().decode([SavedArticle].self, from: data) {
+            articles = decoded
         }
-        articles = decoded
+        if FileManager.default.fileExists(atPath: tombstonesURL.path),
+           let data = try? Data(contentsOf: tombstonesURL),
+           let decoded = try? JSONDecoder().decode([ArticleTombstone].self, from: data) {
+            tombstones = decoded
+        }
     }
 
     func replaceArticlesFromSync(_ synced: [SavedArticle]) {
         articles = synced
+        try? persistManifest()
+    }
+
+    func replaceTombstonesFromSync(_ synced: [ArticleTombstone]) {
+        tombstones = synced
+        try? persistTombstones()
+    }
+
+    func markBundleSynced(for articleID: String, sha256: String) {
+        guard let index = articles.firstIndex(where: { $0.id == articleID }) else { return }
+        guard articles[index].bundleSha256 != sha256 else { return }
+        articles[index].bundleSha256 = sha256
         try? persistManifest()
     }
 
@@ -399,12 +435,36 @@ final class ArticleStore: ObservableObject {
         return (html, markdown, text)
     }
 
-    func writeSyncedBundle(for articleID: String, html: String, markdown: String, text: String) {
+    func writeSyncedBundle(
+        for articleID: String,
+        html: String,
+        markdown: String,
+        text: String,
+        sha256: String? = nil
+    ) {
         let dir = articleDirectory(articleID)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? Data(html.utf8).write(to: dir.appendingPathComponent("article.html"), options: .atomic)
+        let existingIndex = articles.firstIndex(where: { $0.id == articleID })
+        let title = existingIndex.map { articles[$0].title } ?? ""
+        let author = existingIndex.map { articles[$0].author } ?? ""
+        let normalizedHTML = Self.normalizedSyncedDocumentHTML(html: html, title: title, author: author)
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedText = trimmedText.isEmpty ? Self.plainTextFallback(from: html) : trimmedText
+        try? Data(normalizedHTML.utf8).write(to: dir.appendingPathComponent("article.html"), options: .atomic)
         try? Data(markdown.utf8).write(to: dir.appendingPathComponent("article.md"), options: .atomic)
-        try? Data(text.utf8).write(to: dir.appendingPathComponent("article.txt"), options: .atomic)
+        try? Data(resolvedText.utf8).write(to: dir.appendingPathComponent("article.txt"), options: .atomic)
+        if let existingIndex {
+            if !resolvedText.isEmpty {
+                articles[existingIndex].searchText = resolvedText
+            }
+            let bodyFragment = Self.extractedBodyHTMLForSync(from: normalizedHTML)
+            articles[existingIndex].bundleSha256 = sha256 ?? Self.bundleDigest(
+                html: bodyFragment,
+                markdown: markdown,
+                text: resolvedText
+            )
+            try? persistManifest()
+        }
     }
 
     func persistManifest() throws {
@@ -412,6 +472,72 @@ final class ArticleStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(articles)
         try data.write(to: manifestURL, options: .atomic)
+    }
+
+    private func recordTombstone(for article: SavedArticle, now: TimeInterval = Date().timeIntervalSince1970) {
+        let cutoff = now - CloudSyncEngine.tombstoneRetentionSeconds
+        let canonical = article.canonicalUrl.isEmpty ? article.sourceUrl : article.canonicalUrl
+        tombstones = tombstones.filter {
+            $0.deletedAt >= cutoff && $0.id != article.id
+        } + [ArticleTombstone(id: article.id, canonicalUrl: canonical, deletedAt: now)]
+    }
+
+    private func persistTombstones() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(tombstones)
+        try data.write(to: tombstonesURL, options: .atomic)
+    }
+
+    nonisolated static func bundleDigest(html: String, markdown: String, text: String) -> String {
+        let combined = "\(html)\n---\n\(markdown)\n---\n\(text)"
+        let digest = SHA256.hash(data: Data(combined.utf8))
+        return digest.map { String(format: "%02x", Int($0)) }.joined()
+    }
+
+    nonisolated static func normalizedSyncedDocumentHTML(html: String, title: String, author: String) -> String {
+        let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return html }
+        let hasDoctype = trimmed.range(of: #"<!doctype\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let hasHtmlTag = trimmed.range(of: #"<html\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        if hasDoctype || hasHtmlTag {
+            return html
+        }
+        return documentHTML(title: title, author: author, body: trimmed)
+    }
+
+    nonisolated static func extractedBodyHTMLForSync(from html: String) -> String {
+        let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let hasDocumentWrapper = trimmed.range(of: #"<!doctype\b|<html\b|<body\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        guard hasDocumentWrapper else {
+            return trimmed
+        }
+        if let mainStart = trimmed.range(of: #"<main\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
+           let mainEnd = trimmed.range(of: "</main>", options: [.backwards, .caseInsensitive]),
+           mainStart.upperBound <= mainEnd.lowerBound {
+            return String(trimmed[mainStart.upperBound..<mainEnd.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let bodyStart = trimmed.range(of: #"<body\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
+           let bodyEnd = trimmed.range(of: "</body>", options: [.backwards, .caseInsensitive]),
+           bodyStart.upperBound <= bodyEnd.lowerBound {
+            return String(trimmed[bodyStart.upperBound..<bodyEnd.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+            .replacingOccurrences(of: #"(?is)<!doctype[^>]*>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?is)<head\b[^>]*>[\s\S]*?</head>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?is)</?(?:html|body|head)\b[^>]*>"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated static func plainTextFallback(from html: String) -> String {
+        let stripped = html
+            .replacingOccurrences(of: #"(?is)<(script|style)\b[^>]*>[\s\S]*?</\1>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     nonisolated static func isPersistableArticleImage(_ asset: ArticleImageAsset) -> Bool {
@@ -519,7 +645,7 @@ final class ArticleStore: ObservableObject {
         }
     }
 
-    private static func documentHTML(title: String, author: String, body: String) -> String {
+    nonisolated static func documentHTML(title: String, author: String, body: String) -> String {
         let escapedTitle = escapeHTML(title)
         let escapedAuthor = escapeHTML(author)
         let bodyContainsHeading = body.range(of: #"<h1(?:\s|>)"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -528,16 +654,108 @@ final class ArticleStore: ObservableObject {
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'">
-        <style>:root{color-scheme:light dark}body{max-width:760px;margin:0 auto;padding:28px 22px 80px;font:18px/1.75 -apple-system,BlinkMacSystemFont,sans-serif;color:#242522;background:#faf9f7}h1{font-size:2em;line-height:1.2}.byline{color:#777;font-size:.85em}img{max-width:100%;height:auto;border-radius:10px}pre{overflow:auto;padding:12px;background:#eee}mark[data-zhuo]{background:#ffe783}@media(prefers-color-scheme:dark){body{color:#eee;background:#171816}pre{background:#292b27}mark[data-zhuo]{color:#222}}</style>
+        <style>:root{color-scheme:light dark}body{max-width:760px;margin:0 auto;padding:28px 22px 80px;font:18px/1.75 -apple-system,BlinkMacSystemFont,sans-serif;color:#242522;background:#faf9f7}h1{font-size:2em;line-height:1.2}.byline{color:#777;font-size:.85em}img{max-width:100%;height:auto;border-radius:10px}pre{overflow:auto;padding:12px;background:#eee}mark[data-article-highlight]{background:#ffe783}@media(prefers-color-scheme:dark){body{color:#eee;background:#171816}pre{background:#292b27}mark[data-article-highlight]{color:#222}}</style>
         </head><body>\(heading)\(byline)<main>\(body)</main></body></html>
         """
     }
 
-    private static func escapeHTML(_ value: String) -> String {
+    nonisolated static func escapeHTML(_ value: String) -> String {
         value.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+}
+
+enum ArticleExportFormatter {
+    static let missingImageDataURL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+
+    static func replaceUnresolvedImagePaths(in content: String) -> String {
+        content.replacingOccurrences(
+            of: #"images/image-\d+\.(?:jpg|jpeg|png|gif|webp|avif|svg)"#,
+            with: missingImageDataURL,
+            options: [.regularExpression, .caseInsensitive]
+        )
+    }
+
+    static func markdownDocument(article: SavedArticle, markdown: String) -> String {
+        let source = article.canonicalUrl.isEmpty ? article.sourceUrl : article.canonicalUrl
+        var metadata = ["Source: \(source)"]
+        if !article.author.isEmpty {
+            metadata.append("Author: \(article.author)")
+        }
+        if !article.tags.isEmpty {
+            metadata.append("Tags: \(article.tags.joined(separator: ", "))")
+        }
+        if !article.topics.isEmpty {
+            metadata.append("Topics: \(article.topics.joined(separator: ", "))")
+        }
+        let sections = [
+            "# \(article.title)",
+            metadata.joined(separator: "\n"),
+            markdown.trimmingCharacters(in: .whitespacesAndNewlines),
+            markdownAnnotations(article: article)
+        ].filter { !$0.isEmpty }
+        return sections.joined(separator: "\n\n") + "\n"
+    }
+
+    static func standaloneHtmlDocument(article: SavedArticle, html: String) -> String {
+        let rawSource = article.canonicalUrl.isEmpty ? article.sourceUrl : article.canonicalUrl
+        let baseURL = ArticleStore.escapeHTML(rawSource)
+        let title = ArticleStore.escapeHTML(article.title)
+        let annotations = htmlAnnotations(article: article)
+        let extracted = ArticleStore.extractedBodyHTMLForSync(from: html)
+        let cleanedHTML = extracted
+            .replacingOccurrences(of: #"(?is)<head\b[^>]*>[\s\S]*?</head>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?is)<(script|style|iframe|object|embed|form)\b[^>]*>[\s\S]*?</\1>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?is)</?(?:html|body|head|meta|base|link|script|iframe|object|embed)\b[^>]*>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?is)<!doctype[^>]*>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\s+on[\w-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#, with: "", options: .regularExpression)
+        let policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
+            "script-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri https: http:; sandbox allow-same-origin"
+        let style = "html{color-scheme:light dark}body{margin:0;padding:22px;font:17px/1.8 system-ui;" +
+            "overflow-wrap:anywhere}main{max-width:720px;margin:auto}img{max-width:100%;height:auto}" +
+            "h1{font-size:26px;line-height:1.4}pre{overflow:auto;white-space:pre-wrap}table{max-width:100%;border-collapse:collapse}" +
+            "td,th{border:1px solid #888;padding:6px}blockquote{margin-left:0;border-left:3px solid #2e6b5c;padding-left:16px}" +
+            "a{color:#438c79}mark{background:#f2d479;color:#222}"
+        return "<!doctype html>\n<html><head><meta charset=\"utf-8\">" +
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">" +
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><base href=\"\(baseURL)\">" +
+            "<title>\(title)</title><style>\(style)</style></head><body><main>" +
+            "<h1>\(title)</h1><p><a href=\"\(baseURL)\">\(baseURL)</a></p>" +
+            "<div id=\"article-content\">\(cleanedHTML)</div>\(annotations)</main></body></html>"
+    }
+
+    private static func markdownAnnotations(article: SavedArticle) -> String {
+        var sections: [String] = []
+        if !article.notes.isEmpty {
+            let lines = article.notes.map { "- \($0.text)" }.joined(separator: "\n")
+            sections.append("## Notes\n\n\(lines)")
+        }
+        if !article.highlights.isEmpty {
+            let lines = article.highlights.map { "> \($0.quote)" }.joined(separator: "\n\n")
+            sections.append("## Highlights\n\n\(lines)")
+        }
+        if article.failedImageCount > 0 {
+            sections.append("> \(article.failedImageCount) image(s) could not be saved for offline export.")
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    private static func htmlAnnotations(article: SavedArticle) -> String {
+        var sections: [String] = []
+        if !article.notes.isEmpty {
+            let items = article.notes.map { "<li>\(ArticleStore.escapeHTML($0.text))</li>" }.joined()
+            sections.append("<section><h2>Notes</h2><ul>\(items)</ul></section>")
+        }
+        if !article.highlights.isEmpty {
+            let items = article.highlights.map { "<blockquote>\(ArticleStore.escapeHTML($0.quote))</blockquote>" }.joined()
+            sections.append("<section><h2>Highlights</h2>\(items)</section>")
+        }
+        if article.failedImageCount > 0 {
+            sections.append("<p>\(article.failedImageCount) image(s) could not be saved for offline export.</p>")
+        }
+        return sections.isEmpty ? "" : "<aside data-zhuoyue-annotations>\(sections.joined())</aside>"
     }
 }
 

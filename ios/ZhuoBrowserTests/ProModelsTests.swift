@@ -51,6 +51,109 @@ final class ProModelsTests: XCTestCase {
         XCTAssertFalse(selection.canPurchase)
     }
 
+    func testCloudEntitlementAccountChangeAppliesOnLoginAndClearsOnlyCloudOnLogout() {
+        let now: TimeInterval = 10_000_000_000
+        let cloudEnt = ProEntitlement(
+            active: true,
+            scope: "pro",
+            plan: .yearly,
+            productID: ProCatalog.yearlyProductID,
+            expiresAt: now + 60_000,
+            source: "cloud_harmony",
+            verifiedAt: now
+        )
+        let localEnt = entitlement(
+            plan: .monthly,
+            productID: ProCatalog.monthlyProductID,
+            expiresAt: now + 60_000,
+            verifiedAt: now
+        )
+
+        // Login with cloud entitlement immediately grants Pro
+        let loggedInResolved = ProEntitlementPolicy.resolveAccountChange(
+            current: nil,
+            cloudEntitlement: cloudEnt,
+            isLoggedIn: true,
+            nowMilliseconds: now
+        )
+        XCTAssertEqual(loggedInResolved, cloudEnt)
+        XCTAssertTrue(ProEntitlementPolicy.canUseCached(loggedInResolved, nowMilliseconds: now))
+
+        // Logout clears cloud_* entitlement
+        let loggedOutCloud = ProEntitlementPolicy.resolveAccountChange(
+            current: cloudEnt,
+            cloudEntitlement: nil,
+            isLoggedIn: false,
+            nowMilliseconds: now
+        )
+        XCTAssertNil(loggedOutCloud)
+
+        // Logout preserves active local App Store entitlement
+        let loggedOutLocal = ProEntitlementPolicy.resolveAccountChange(
+            current: localEnt,
+            cloudEntitlement: nil,
+            isLoggedIn: false,
+            nowMilliseconds: now
+        )
+        XCTAssertEqual(loggedOutLocal, localEnt)
+
+        // Active local entitlement is preserved even if logged-in account has cloud entitlement
+        let loggedInLocal = ProEntitlementPolicy.resolveAccountChange(
+            current: localEnt,
+            cloudEntitlement: cloudEnt,
+            isLoggedIn: true,
+            nowMilliseconds: now
+        )
+        XCTAssertEqual(loggedInLocal, localEnt)
+    }
+
+    @MainActor
+    func testProBillingServiceRefreshForAccountChangeAndStaleCacheTTL() {
+        let key = "pro-billing-test-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let service = ProBillingService(observeAccount: false, cacheKey: key)
+        let nowMs = Date().timeIntervalSince1970 * 1_000
+        let cloudEnt = ProEntitlement(
+            active: true,
+            scope: "pro",
+            plan: .yearly,
+            productID: ProCatalog.yearlyProductID,
+            expiresAt: nowMs + 60_000,
+            source: "cloud_sync",
+            verifiedAt: nowMs
+        )
+
+        service.refreshEntitlementForAccountChange(
+            isLoggedIn: true,
+            cloudEntitlement: cloudEnt,
+            nowMilliseconds: nowMs
+        )
+        XCTAssertTrue(service.isPro)
+
+        service.refreshEntitlementForAccountChange(
+            isLoggedIn: false,
+            cloudEntitlement: nil,
+            nowMilliseconds: nowMs
+        )
+        XCTAssertFalse(service.isPro)
+
+        let staleCloudEnt = ProEntitlement(
+            active: true,
+            scope: "pro",
+            plan: .yearly,
+            productID: ProCatalog.yearlyProductID,
+            expiresAt: nowMs + 60_000,
+            source: "cloud_sync",
+            verifiedAt: nowMs - ProEntitlementPolicy.cacheLifetimeMilliseconds - 10_000
+        )
+        service.refreshEntitlementForAccountChange(
+            isLoggedIn: true,
+            cloudEntitlement: staleCloudEnt,
+            nowMilliseconds: nowMs
+        )
+        XCTAssertFalse(service.isPro)
+    }
+
     private func entitlement(
         plan: ProPlan = .yearly,
         productID: String = ProCatalog.yearlyProductID,

@@ -156,6 +156,42 @@ final class TelemetryService {
         analytics?.track("action_usage", properties: ["action": sanitized])
     }
 
+    func reportReaderExtraction(_ report: ReaderExtractionReport, context: TelemetryContext) {
+        guard TelemetryPolicy.allowsWrite(context) else { return }
+        let buckets = report.buckets
+        let clampedMs = TelemetryPolicy.clampedMilliseconds(Double(report.durationMs))
+        let clampedImages = min(1_000, max(0, report.imageCount))
+        logger.info(
+            "event=reader_extraction result=\(report.result, privacy: .public) strategy=\(report.strategy, privacy: .public) duration_ms=\(clampedMs, privacy: .public)"
+        )
+        analytics?.setConsent(.granted)
+        analytics?.track(
+            "reader_extraction",
+            properties: [
+                "outcome": report.result,
+                "name": report.strategy,
+                "duration_ms": clampedMs,
+                "candidate_chars": buckets.candidateChars,
+                "output_ratio": buckets.outputRatio,
+                "paragraphs": buckets.paragraphs,
+                "image_count": clampedImages
+            ]
+        )
+    }
+
+    func reportWebProcessCrash(context: TelemetryContext) {
+        guard TelemetryPolicy.allowsWrite(context) else { return }
+        logger.info("event=crash kind=web_process_crash")
+        analytics?.setConsent(.granted)
+        analytics?.track(
+            "crash",
+            properties: [
+                "error_category": "web_process_crash",
+                "name": "WKWebContentProcessDidTerminate"
+            ]
+        )
+    }
+
     func handleAppForegrounded(context: TelemetryContext) {
         guard TelemetryPolicy.allowsWrite(context) else { return }
         analytics?.setConsent(.granted)
@@ -167,7 +203,6 @@ final class TelemetryService {
         guard let analytics else { return }
         Task {
             await analytics.handleAppBackgrounded()
-            try? await analytics.flush()
         }
     }
 

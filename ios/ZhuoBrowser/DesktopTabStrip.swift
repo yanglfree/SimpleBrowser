@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DesktopTabStrip: View {
     @EnvironmentObject private var session: BrowserSession
+    @State private var adjustingTabID: String?
 
     let availableWidth: CGFloat
     let onOpenBeside: (String) -> Void
@@ -15,6 +16,18 @@ struct DesktopTabStrip: View {
                         DesktopTabStripItem(
                             tab: tab,
                             width: tabWidth(tab),
+                            isAdjusting: adjustingTabID == tab.id,
+                            hasAdjustingSession: adjustingTabID != nil,
+                            onEnterAdjustMode: {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    adjustingTabID = tab.id
+                                }
+                            },
+                            onExitAdjustMode: {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    adjustingTabID = nil
+                                }
+                            },
                             onOpenBeside: onOpenBeside,
                             onMoveToWindow: onMoveToWindow
                         )
@@ -22,6 +35,7 @@ struct DesktopTabStrip: View {
                     }
 
                     Button {
+                        adjustingTabID = nil
                         session.createTab(isPrivate: session.activeTab?.isPrivate == true)
                     } label: {
                         Image(systemName: "plus")
@@ -39,6 +53,7 @@ struct DesktopTabStrip: View {
                 proxy.scrollTo(session.activeTabID, anchor: .center)
             }
             .onChange(of: session.activeTabID) { _, tabID in
+                adjustingTabID = nil
                 withAnimation(.easeOut(duration: 0.18)) {
                     proxy.scrollTo(tabID, anchor: .center)
                 }
@@ -46,6 +61,13 @@ struct DesktopTabStrip: View {
         }
         .frame(height: 44)
         .background(DesignTokens.surfaceSubtle)
+        .onKeyPress(.escape) {
+            guard adjustingTabID != nil else { return .ignored }
+            withAnimation(.easeOut(duration: 0.16)) {
+                adjustingTabID = nil
+            }
+            return .handled
+        }
         .accessibilityIdentifier("desktop-tab-strip")
     }
 
@@ -67,9 +89,15 @@ struct DesktopTabStrip: View {
 private struct DesktopTabStripItem: View {
     @EnvironmentObject private var session: BrowserSession
     @State private var isDropTargeted = false
+    @State private var isHovering = false
+    @State private var isHoveringClose = false
 
     let tab: BrowserTab
     let width: CGFloat
+    let isAdjusting: Bool
+    let hasAdjustingSession: Bool
+    let onEnterAdjustMode: () -> Void
+    let onExitAdjustMode: () -> Void
     let onOpenBeside: (String) -> Void
     let onMoveToWindow: (String) -> Void
 
@@ -85,11 +113,22 @@ private struct DesktopTabStripItem: View {
 
     private var interactiveTab: some View {
         tabSurface
+            .scaleEffect(isAdjusting ? 1.04 : 1.0)
+            .animation(.easeOut(duration: 0.16), value: isAdjusting)
             .contextMenu { tabContextMenu }
+            .onHover { hovering in
+                isHovering = hovering
+            }
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                    onEnterAdjustMode()
+                }
+            )
             .draggable(tab.id) {
                 dragPreview
             }
             .dropDestination(for: String.self) { items, _ in
+                onExitAdjustMode()
                 guard let sourceID = items.first else { return false }
                 return session.moveTab(sourceID, to: tab.id)
             } isTargeted: { targeted in
@@ -100,6 +139,10 @@ private struct DesktopTabStripItem: View {
     private var tabSurface: some View {
         HStack(spacing: 0) {
             Button {
+                if hasAdjustingSession {
+                    onExitAdjustMode()
+                    return
+                }
                 session.selectTab(tab.id)
             } label: {
                 HStack(spacing: 7) {
@@ -121,23 +164,36 @@ private struct DesktopTabStripItem: View {
 
             if !tab.isPinned {
                 Button {
+                    onExitAdjustMode()
                     session.closeTab(tab.id)
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(DesignTokens.textSecondary)
-                        .frame(width: 30, height: 30)
+                        .foregroundStyle(isHoveringClose ? DesignTokens.textPrimary : DesignTokens.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            isHoveringClose ? DesignTokens.surfaceSubtle : Color.clear,
+                            in: Circle()
+                        )
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    isHoveringClose = hovering
+                }
                 .accessibilityLabel("关闭 \(tab.displayTitle)")
                 .accessibilityIdentifier("desktop-close-tab-\(tab.id)")
-                .padding(.trailing, 3)
+                .padding(.trailing, 4)
             }
         }
         .frame(width: width, height: 36)
-        .background(isActive ? DesignTokens.pageBackground : Color.clear, in: tabShape)
+        .background(
+            isActive
+                ? DesignTokens.pageBackground
+                : (isHovering ? DesignTokens.pageBackground.opacity(0.45) : Color.clear),
+            in: tabShape
+        )
         .overlay {
-            if isDropTargeted {
+            if isDropTargeted || isAdjusting {
                 tabShape.stroke(DesignTokens.accent, lineWidth: 1.5)
             }
         }

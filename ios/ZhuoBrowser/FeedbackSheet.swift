@@ -5,6 +5,7 @@ struct FeedbackSheet: View {
     @State private var message = ""
     @State private var contact = ""
     @State private var isSubmitting = false
+    @State private var isSubmitted = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -13,7 +14,7 @@ struct FeedbackSheet: View {
                 Section {
                     TextEditor(text: $message)
                         .frame(minHeight: 140)
-                        .disabled(isSubmitting)
+                        .disabled(isSubmitting || isSubmitted)
                         .accessibilityIdentifier("feedback-message")
                     Text("\(message.count)/\(FeedbackPolicy.maximumMessageLength)")
                         .font(.caption)
@@ -29,7 +30,7 @@ struct FeedbackSheet: View {
                     TextField("邮箱或其他联系方式", text: $contact)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .disabled(isSubmitting)
+                        .disabled(isSubmitting || isSubmitted)
                         .accessibilityIdentifier("feedback-contact")
                 }
 
@@ -41,12 +42,31 @@ struct FeedbackSheet: View {
                     }
                 }
             }
+            .overlay(alignment: .top) {
+                if isSubmitted {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(DesignTokens.accent)
+                        Text("反馈已提交，感谢您的建议")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(DesignTokens.textPrimary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(DesignTokens.surfacePanel, in: Capsule())
+                    .overlay(Capsule().stroke(DesignTokens.border, lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("feedback-submitted-toast")
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
             .navigationTitle("意见反馈")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
-                        .disabled(isSubmitting)
+                        .disabled(isSubmitting || isSubmitted)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -58,7 +78,7 @@ struct FeedbackSheet: View {
                             Text("提交")
                         }
                     }
-                    .disabled(isSubmitting)
+                    .disabled(isSubmitting || isSubmitted)
                     .accessibilityIdentifier("feedback-submit")
                 }
             }
@@ -84,6 +104,10 @@ struct FeedbackSheet: View {
                 appVersion: shortVersion,
                 build: build
             )
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isSubmitted = true
+            }
+            try? await Task.sleep(nanoseconds: 900_000_000)
             dismiss()
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? "提交失败，请稍后重试。"

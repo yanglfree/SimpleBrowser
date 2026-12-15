@@ -122,6 +122,7 @@ final class PendingHttpAuth: Identifiable {
     let host: String
     let realm: String
     let isRetry: Bool
+    let isPrivate: Bool
 
     private var completion: Completion?
     private var resolved = false
@@ -131,12 +132,14 @@ final class PendingHttpAuth: Identifiable {
         host: String,
         realm: String,
         isRetry: Bool,
+        isPrivate: Bool = false,
         completion: @escaping Completion
     ) {
         self.tabID = tabID
         self.host = host
         self.realm = realm
         self.isRetry = isRetry
+        self.isPrivate = isPrivate
         self.completion = completion
     }
 
@@ -153,7 +156,8 @@ final class PendingHttpAuth: Identifiable {
         resolved = true
         let handler = completion
         completion = nil
-        let credential = URLCredential(user: username, password: password, persistence: .forSession)
+        let persistence: URLCredential.Persistence = isPrivate ? .none : .forSession
+        let credential = URLCredential(user: username, password: password, persistence: persistence)
         handler?(.useCredential, credential)
     }
 

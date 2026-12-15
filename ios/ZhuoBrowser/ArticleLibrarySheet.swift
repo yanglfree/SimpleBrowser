@@ -113,6 +113,16 @@ struct ArticleLibrarySheet: View {
                     .padding(.bottom, 6)
                 }
 
+                if !session.pro.isPro {
+                    Text("已保存内容可继续阅读和导出，新增或更新文章需要 Pro。")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                        .accessibilityIdentifier("article-non-pro-retention")
+                }
+
                 Divider()
 
                 Group {
@@ -195,7 +205,7 @@ struct ArticleLibrarySheet: View {
         )) {
             Button("取消", role: .cancel) { deletion = nil }
             Button("删除", role: .destructive) {
-                if let deletion { session.articles.remove(deletion.id) }
+                if let deletion { deleteArticle(deletion) }
                 deletion = nil
             }
         } message: {
@@ -267,6 +277,16 @@ struct ArticleLibrarySheet: View {
         path = [id]
         session.pendingArticleSelectionID = nil
     }
+
+    private func deleteArticle(_ article: SavedArticle) {
+        session.articleTombstones = ArticlePolicy.recordingTombstone(
+            for: article,
+            in: session.articleTombstones,
+            retentionSeconds: CloudSyncEngine.tombstoneRetentionSeconds
+        )
+        session.persistLibrary()
+        session.articles.remove(article.id)
+    }
 }
 
 private struct ArticleRow: View {
@@ -327,6 +347,8 @@ struct ArticleDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let articleID: String
     @State private var targetHighlightID: String?
+    @State private var highlightLocateNonce = 0
+    @State private var highlightLocateNotice = ""
     @State private var selection: ArticleHighlightSelection?
     @State private var editorArticle: SavedArticle?
     @State private var shareFile: ArticleShareFile?
@@ -351,8 +373,13 @@ struct ArticleDetailView: View {
             }
         }
         .sheet(item: $editorArticle) { article in
-            ArticleEditorSheet(article: article)
-                .environmentObject(session)
+            ArticleEditorSheet(
+                article: article,
+                onLocateHighlight: { highlightID in
+                    locateHighlight(highlightID)
+                }
+            )
+            .environmentObject(session)
         }
         .sheet(item: $shareFile) { file in
             ShareSheet(items: [file.url])
@@ -361,6 +388,10 @@ struct ArticleDetailView: View {
             get: { !exportError.isEmpty },
             set: { if !$0 { exportError = "" } }
         )) { Button("好", role: .cancel) {} } message: { Text(exportError) }
+        .alert("未找到高亮位置", isPresented: Binding(
+            get: { !highlightLocateNotice.isEmpty },
+            set: { if !$0 { highlightLocateNotice = "" } }
+        )) { Button("好", role: .cancel) {} } message: { Text(highlightLocateNotice) }
     }
 
     private func detailSurface(article: SavedArticle, fileURL: URL, width: CGFloat) -> some View {
@@ -377,11 +408,15 @@ struct ArticleDetailView: View {
                 article: article,
                 fileURL: fileURL,
                 targetHighlightID: targetHighlightID,
+                highlightLocateNonce: highlightLocateNonce,
                 onSelection: { selection = $0 },
                 onPositionChange: { session.articles.updateReadingPosition(article.id, position: $0) },
                 onOpenExternal: {
                     session.openInActiveTab($0)
                     session.showsArticles = false
+                },
+                onHighlightLocateFailed: {
+                    highlightLocateNotice = "未能在正文中定位该高亮，可能是页面排版或文本已发生变化。"
                 }
             )
             .frame(maxWidth: CGFloat(readerMaximum))
@@ -406,12 +441,22 @@ struct ArticleDetailView: View {
             }
 
             if showsInspector {
+                if !session.pro.isPro {
+                    Text("已保存内容可继续阅读和导出，新增或更新文章需要 Pro。")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                        .accessibilityIdentifier("article-non-pro-retention")
+                }
+
                 Divider()
                 ArticleInspectorPane(
                     article: article,
                     onEdit: { editorArticle = article },
                     onLocateHighlight: { id in
-                        targetHighlightID = id
+                        locateHighlight(id)
                     }
                 )
                 .frame(width: CGFloat(AdaptiveWorkspacePolicy.articleInspectorWidth))
@@ -441,6 +486,16 @@ struct ArticleDetailView: View {
                 ForEach(ArticleExportFormat.allCases) { format in
                     Button("导出 \(format.rawValue)") { export(article, format: format) }
                 }
+                if !session.pro.isPro {
+                    Text("已保存内容可继续阅读和导出，新增或更新文章需要 Pro。")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                        .accessibilityIdentifier("article-non-pro-retention")
+                }
+
                 Divider()
                 Button("打开原网页") {
                     session.openArticleSource(article)
@@ -495,6 +550,12 @@ struct ArticleDetailView: View {
         .toolbar {
             ToolbarItem(placement: .destructiveAction) {
                 Button("删除", role: .destructive) {
+                    session.articleTombstones = ArticlePolicy.recordingTombstone(
+                        for: article,
+                        in: session.articleTombstones,
+                        retentionSeconds: CloudSyncEngine.tombstoneRetentionSeconds
+                    )
+                    session.persistLibrary()
                     session.articles.remove(article.id)
                     dismiss()
                 }
@@ -504,6 +565,11 @@ struct ArticleDetailView: View {
 
     private var article: SavedArticle? {
         session.articles.articles.first { $0.id == articleID }
+    }
+
+    private func locateHighlight(_ id: String) {
+        targetHighlightID = id
+        highlightLocateNonce &+= 1
     }
 
     private func export(_ article: SavedArticle, format: ArticleExportFormat) {
@@ -718,12 +784,16 @@ struct ArticleEditorSheet: View {
     @EnvironmentObject private var session: BrowserSession
     @Environment(\.dismiss) private var dismiss
     let article: SavedArticle
+    var onLocateHighlight: ((String) -> Void)? = nil
     @State private var tags: String
     @State private var topics: String
     @State private var newNoteText: String = ""
+    @State private var editingNoteID: String?
+    @State private var editingNoteText: String = ""
 
-    init(article: SavedArticle) {
+    init(article: SavedArticle, onLocateHighlight: ((String) -> Void)? = nil) {
         self.article = article
+        self.onLocateHighlight = onLocateHighlight
         _tags = State(initialValue: article.tags.joined(separator: ", "))
         _topics = State(initialValue: article.topics.joined(separator: ", "))
     }
@@ -753,24 +823,83 @@ struct ArticleEditorSheet: View {
                 if !currentArticle.notes.isEmpty {
                     Section("笔记列表") {
                         ForEach(currentArticle.notes) { note in
-                            Text(note.text)
+                            if editingNoteID == note.id {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    TextEditor(text: $editingNoteText)
+                                        .frame(minHeight: 68)
+                                        .accessibilityIdentifier("article-editor-note-input-\(note.id)")
+                                    HStack {
+                                        Button("取消") {
+                                            editingNoteID = nil
+                                            editingNoteText = ""
+                                        }
+                                        .font(.caption)
+                                        Spacer()
+                                        Button("保存") {
+                                            session.articles.updateNote(article.id, noteID: note.id, text: editingNoteText)
+                                            editingNoteID = nil
+                                            editingNoteText = ""
+                                        }
+                                        .font(.caption)
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(DesignTokens.accent)
+                                        .disabled(editingNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                        .accessibilityIdentifier("article-editor-note-save-\(note.id)")
+                                    }
+                                }
+                            } else {
+                                HStack(alignment: .top, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(note.text)
+                                        Text(note.updatedAt.formattedRelative)
+                                            .font(.caption2)
+                                            .foregroundStyle(DesignTokens.textSecondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    Button("编辑") {
+                                        editingNoteID = note.id
+                                        editingNoteText = note.text
+                                    }
+                                    .font(.caption)
+                                    .accessibilityIdentifier("article-editor-edit-note-\(note.id)")
+                                }
                                 .swipeActions(edge: .trailing) {
                                     Button("删除", role: .destructive) {
                                         session.articles.removeNote(article.id, noteID: note.id)
                                     }
+                                    Button("编辑") {
+                                        editingNoteID = note.id
+                                        editingNoteText = note.text
+                                    }
+                                    .tint(DesignTokens.accent)
                                 }
+                            }
                         }
                     }
                 }
                 if !currentArticle.highlights.isEmpty {
                     Section("高亮列表") {
                         ForEach(currentArticle.highlights) { highlight in
-                            Text(highlight.quote)
-                                .swipeActions(edge: .trailing) {
-                                    Button("删除", role: .destructive) {
-                                        session.articles.removeHighlight(article.id, highlightID: highlight.id)
+                            Button {
+                                onLocateHighlight?(highlight.id)
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    Text("“\(highlight.quote)”")
+                                        .foregroundStyle(DesignTokens.textPrimary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if onLocateHighlight != nil {
+                                        Image(systemName: "arrow.up.right.circle")
+                                            .foregroundStyle(DesignTokens.accent)
                                     }
                                 }
+                            }
+                            .accessibilityIdentifier("article-editor-locate-highlight-\(highlight.id)")
+                            .swipeActions(edge: .trailing) {
+                                Button("删除", role: .destructive) {
+                                    session.articles.removeHighlight(article.id, highlightID: highlight.id)
+                                }
+                            }
                         }
                     }
                 }

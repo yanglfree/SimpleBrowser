@@ -85,6 +85,7 @@ final class DownloadStore: NSObject, ObservableObject, WKDownloadDelegate {
     @Published private(set) var tasks: [DownloadTask] = []
     @Published var policyRequest: DownloadPolicyRequest?
 
+    var onFileNameResolved: ((DownloadTask) -> Void)?
     var onCompletion: ((DownloadTask) -> Void)?
     var onFailure: ((DownloadTask) -> Void)?
 
@@ -138,23 +139,23 @@ final class DownloadStore: NSObject, ObservableObject, WKDownloadDelegate {
         pump()
     }
 
-    func begin(_ download: WKDownload, sourceURL: String) {
+    @discardableResult
+    func begin(_ download: WKDownload, sourceURL: String) -> DownloadTask {
         let id = UUID().uuidString
         webViews[id] = download.webView
-        tasks.insert(
-            DownloadTask(
-                id: id,
-                fileName: "下载中",
-                url: sourceURL,
-                status: .downloading,
-                error: "",
-                path: "",
-                attempts: 1
-            ),
-            at: 0
+        let task = DownloadTask(
+            id: id,
+            fileName: "下载中",
+            url: sourceURL,
+            status: .downloading,
+            error: "",
+            path: "",
+            attempts: 1
         )
+        tasks.insert(task, at: 0)
         attach(download, taskID: id)
         persist()
+        return task
     }
 
     func fileURL(for task: DownloadTask) -> URL? {
@@ -264,6 +265,9 @@ final class DownloadStore: NSObject, ObservableObject, WKDownloadDelegate {
                 if task.url.isEmpty {
                     task.url = response.url?.absoluteString ?? ""
                 }
+            }
+            if let resolved = task(id) {
+                onFileNameResolved?(resolved)
             }
         }
         completionHandler(destination)

@@ -185,7 +185,19 @@ private struct PrivacyConsentView: View {
     }
 }
 
+enum OnboardingLayoutPolicy {
+    static func isHeightConstrained(width: Double, height: Double) -> Bool {
+        guard height > 0 else { return false }
+        return height < 520 || (width / height) >= 2.0
+    }
+
+    static func usesWideSplitLayout(width: Double, height: Double) -> Bool {
+        width >= AdaptiveWorkspacePolicy.expandedMinimumWidth && !isHeightConstrained(width: width, height: height)
+    }
+}
+
 private struct OnboardingView: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let selectedEngine: SearchEngine
     let onEngineChange: (SearchEngine) -> Void
     let onFinish: () -> Void
@@ -194,130 +206,206 @@ private struct OnboardingView: View {
     private let stepCount = 4
 
     var body: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Label("卓阅", systemImage: "book.pages.fill")
-                    .font(.headline)
-                    .foregroundStyle(DesignTokens.textPrimary)
-                Spacer()
-                Button("跳过", action: onFinish)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(DesignTokens.textSecondary)
-                    .accessibilityIdentifier("onboarding-skip")
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 16)
+        GeometryReader { proxy in
+            let width = Double(proxy.size.width)
+            let height = Double(proxy.size.height)
+            let isHeightConstrained = verticalSizeClass == .compact ||
+                OnboardingLayoutPolicy.isHeightConstrained(width: width, height: height)
+            let isWide = OnboardingLayoutPolicy.usesWideSplitLayout(width: width, height: height)
 
-            TabView(selection: $page) {
-                onboardingStepView(
-                    tag: 0,
-                    title: "顺手克制的手势交互",
-                    message: "底部工具栏左右滑动切换或新建标签，上滑快速呼出页面工具，专注阅读正文。"
-                ) {
-                    dockGestureIllustration
+            VStack(spacing: isWide ? 24 : 16) {
+                HStack {
+                    Label("卓阅", systemImage: "book.pages.fill")
+                        .font(.headline)
+                        .foregroundStyle(DesignTokens.textPrimary)
+                    Spacer()
+                    Button("跳过", action: onFinish)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .accessibilityIdentifier("onboarding-skip")
                 }
+                .frame(maxWidth: isWide ? 1040 : 520)
+                .padding(.horizontal, 24)
+                .padding(.top, isHeightConstrained ? 8 : 16)
 
-                onboardingStepView(
-                    tag: 1,
-                    title: "隐私与拦截默认收紧",
-                    message: "内置广告拦截、无痕标签与权限二次确认，浏览记录和文章默认留在本地。"
-                ) {
-                    privacyIllustration
-                }
-
-                onboardingStepView(
-                    tag: 2,
-                    title: "挑选默认搜索引擎",
-                    message: "随时可在设置中切换或配置自定义搜索模板。"
-                ) {
-                    enginePickerGrid
-                }
-
-                onboardingStepView(
-                    tag: 3,
-                    title: "离线文章与文档图书馆",
-                    message: "一键将网页正文存为排版清晰的离线文章，支持标签整理与随时回看。"
-                ) {
-                    articleLibraryIllustration
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-
-            HStack(spacing: 6) {
-                ForEach(0..<stepCount, id: \.self) { index in
-                    Capsule()
-                        .fill(index == page ? DesignTokens.accentStrong : DesignTokens.handle)
-                        .frame(width: index == page ? 18 : 6, height: 6)
-                        .animation(.easeInOut(duration: 0.2), value: page)
-                }
-            }
-
-            HStack(spacing: 12) {
-                if page > 0 {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            page -= 1
-                        }
-                    } label: {
-                        Text("上一步")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(DesignTokens.textPrimary)
-                            .frame(width: 96, height: 48)
-                            .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                TabView(selection: $page) {
+                    onboardingStepView(
+                        tag: 0,
+                        title: "顺手克制的手势交互",
+                        message: "底部工具栏左右滑动切换或新建标签，上滑快速呼出页面工具，专注阅读正文。",
+                        isWide: isWide,
+                        isHeightConstrained: isHeightConstrained
+                    ) {
+                        dockGestureIllustration
                     }
-                    .accessibilityIdentifier("onboarding-back")
-                }
 
-                Button {
-                    if page == stepCount - 1 {
-                        onFinish()
-                    } else {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            page += 1
-                        }
+                    onboardingStepView(
+                        tag: 1,
+                        title: "隐私与拦截默认收紧",
+                        message: "内置广告拦截、无痕标签与权限二次确认，浏览记录和文章默认留在本地。",
+                        isWide: isWide,
+                        isHeightConstrained: isHeightConstrained
+                    ) {
+                        privacyIllustration
                     }
-                } label: {
-                    Text(page == stepCount - 1 ? "开始使用" : "继续")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.accentForeground)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(DesignTokens.accentFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    onboardingStepView(
+                        tag: 2,
+                        title: "挑选默认搜索引擎",
+                        message: "随时可在设置中切换或配置自定义搜索模板。",
+                        isWide: isWide,
+                        isHeightConstrained: isHeightConstrained
+                    ) {
+                        enginePickerGrid
+                    }
+
+                    onboardingStepView(
+                        tag: 3,
+                        title: "离线文章与文档图书馆",
+                        message: "一键将网页正文存为排版清晰的离线文章，支持标签整理与随时回看。",
+                        isWide: isWide,
+                        isHeightConstrained: isHeightConstrained
+                    ) {
+                        articleLibraryIllustration
+                    }
                 }
-                .accessibilityIdentifier(page == stepCount - 1 ? "onboarding-finish" : "onboarding-next")
+                .tabViewStyle(.page(indexDisplayMode: .never))
+
+                if isWide {
+                    HStack {
+                        pageDots
+                        Spacer()
+                        navigationButtons(isWide: true)
+                    }
+                    .frame(maxWidth: 1040)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 28)
+                } else {
+                    pageDots
+                    navigationButtons(isWide: false)
+                        .frame(maxWidth: 520)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, isHeightConstrained ? 12 : 24)
+                }
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(DesignTokens.pageBackground)
         }
-        .background(DesignTokens.pageBackground)
     }
 
+    private var pageDots: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<stepCount, id: \.self) { index in
+                Capsule()
+                    .fill(index == page ? DesignTokens.accentStrong : DesignTokens.handle)
+                    .frame(width: index == page ? 18 : 6, height: 6)
+                    .animation(.easeInOut(duration: 0.2), value: page)
+            }
+        }
+    }
+
+    private func navigationButtons(isWide: Bool) -> some View {
+        HStack(spacing: 12) {
+            if page > 0 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        page -= 1
+                    }
+                } label: {
+                    Text("上一步")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(DesignTokens.textPrimary)
+                        .frame(width: 96, height: 48)
+                        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .accessibilityIdentifier("onboarding-back")
+            }
+
+            Button {
+                if page == stepCount - 1 {
+                    onFinish()
+                } else {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        page += 1
+                    }
+                }
+            } label: {
+                Text(page == stepCount - 1 ? "开始使用" : "继续")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.accentForeground)
+                    .frame(maxWidth: isWide ? 180 : .infinity, minHeight: 48)
+                    .background(DesignTokens.accentFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .accessibilityIdentifier(page == stepCount - 1 ? "onboarding-finish" : "onboarding-next")
+        }
+    }
+
+    @ViewBuilder
     private func onboardingStepView<Content: View>(
         tag: Int,
         title: String,
         message: String,
+        isWide: Bool,
+        isHeightConstrained: Bool,
         @ViewBuilder illustration: () -> Content
     ) -> some View {
-        VStack(spacing: 22) {
-            Spacer(minLength: 8)
-            illustration()
-                .frame(maxWidth: 320, minHeight: 168)
-            VStack(spacing: 10) {
-                Text(title)
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(DesignTokens.textPrimary)
-                    .multilineTextAlignment(.center)
-                Text(message)
-                    .font(.system(size: 15))
-                    .foregroundStyle(DesignTokens.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(4)
+        if isWide {
+            HStack(spacing: 48) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(title)
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(DesignTokens.textPrimary)
+                    Text(message)
+                        .font(.system(size: 16))
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .lineSpacing(5)
+                }
+                .frame(maxWidth: 420, alignment: .leading)
+
+                illustration()
+                    .frame(maxWidth: 380, minHeight: 180)
             }
-            .padding(.horizontal, 12)
-            Spacer(minLength: 8)
+            .padding(.horizontal, 36)
+            .frame(maxWidth: 1040, maxHeight: .infinity)
+            .tag(tag)
+        } else {
+            let stepStack = VStack(spacing: isHeightConstrained ? 14 : 22) {
+                if !isHeightConstrained {
+                    Spacer(minLength: 8)
+                }
+                illustration()
+                    .frame(maxWidth: 320, minHeight: isHeightConstrained ? 132 : 168)
+                VStack(spacing: 10) {
+                    Text(title)
+                        .font(.system(size: isHeightConstrained ? 21 : 24, weight: .bold))
+                        .foregroundStyle(DesignTokens.textPrimary)
+                        .multilineTextAlignment(.center)
+                    Text(message)
+                        .font(.system(size: 15))
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(4)
+                }
+                .padding(.horizontal, 12)
+                if !isHeightConstrained {
+                    Spacer(minLength: 8)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, isHeightConstrained ? 8 : 0)
+            .frame(maxWidth: 520)
+
+            if isHeightConstrained {
+                ScrollView(.vertical, showsIndicators: false) {
+                    stepStack
+                        .frame(maxWidth: .infinity)
+                }
+                .tag(tag)
+            } else {
+                stepStack
+                    .tag(tag)
+            }
         }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: 520)
-        .tag(tag)
     }
 
     private var dockGestureIllustration: some View {

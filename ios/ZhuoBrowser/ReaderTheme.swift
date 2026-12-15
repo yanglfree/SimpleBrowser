@@ -72,9 +72,25 @@ struct ReaderSettings: Codable, Equatable {
 
     var canShrink: Bool { fontSize - Self.fontStep >= Self.fontMin }
     var canGrow: Bool { fontSize + Self.fontStep <= Self.fontMax }
+    var lineHeightPercent: Int {
+        Self.lineHeights[min(max(lineHeightIndex, 0), Self.lineHeights.count - 1)]
+    }
+
     var lineHeightCSS: String {
-        let value = Double(Self.lineHeights[min(max(lineHeightIndex, 0), Self.lineHeights.count - 1)]) / 100
+        let value = Double(lineHeightPercent) / 100
         return String(format: "%.2f", value)
+    }
+
+    static func lineHeightIndex(forPercent rawValue: Int) -> Int {
+        if let exactIndex = lineHeights.firstIndex(of: rawValue) {
+            return exactIndex
+        }
+        if (0..<lineHeights.count).contains(rawValue) {
+            return rawValue
+        }
+        return lineHeights.enumerated().min(by: {
+            abs($0.element - rawValue) < abs($1.element - rawValue)
+        })?.offset ?? 1
     }
 
     mutating func shrink() {

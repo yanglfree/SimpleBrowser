@@ -74,4 +74,49 @@ final class DownloadPolicyTests: XCTestCase {
         XCTAssertEqual(task.attempts, 0)
         XCTAssertNil(task.resumeData)
     }
+
+    func testDownloadNoticeVisibilityGatingAndAutoDismiss() {
+        XCTAssertTrue(DownloadPolicy.shouldShowNotice(isPrivateTab: false, showsDownloads: false))
+        XCTAssertFalse(DownloadPolicy.shouldShowNotice(isPrivateTab: true, showsDownloads: false))
+        XCTAssertFalse(DownloadPolicy.shouldShowNotice(isPrivateTab: false, showsDownloads: true))
+        XCTAssertFalse(DownloadPolicy.shouldShowNotice(isPrivateTab: true, showsDownloads: true))
+
+        XCTAssertNil(DownloadNoticeKind.started.autoDismissDelaySeconds)
+        XCTAssertEqual(DownloadNoticeKind.completed.autoDismissDelaySeconds, 4)
+        XCTAssertEqual(DownloadNoticeKind.failed.autoDismissDelaySeconds, 4)
+    }
+
+    @MainActor
+    func testBrowserSessionDownloadNoticeRespectsPrivacyAndDownloadsSheet() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let session = BrowserSession(
+            persistence: BrowserPersistenceStore(directoryURL: directory, defaults: defaults)
+        )
+        let task = DownloadTask(
+            id: "d1",
+            fileName: "report.pdf",
+            url: "https://example.com/report.pdf",
+            status: .completed,
+            error: "",
+            path: "/tmp/report.pdf"
+        )
+
+        session.presentDownloadNotice(task: task, kind: .completed, isPrivateTab: true)
+        XCTAssertNil(session.downloadNotice)
+
+        session.showsDownloads = true
+        session.presentDownloadNotice(task: task, kind: .completed, isPrivateTab: false)
+        XCTAssertNil(session.downloadNotice)
+
+        session.showsDownloads = false
+        session.presentDownloadNotice(task: task, kind: .completed, isPrivateTab: false)
+        XCTAssertEqual(session.visibleDownloadNotice?.fileName, "report.pdf")
+        XCTAssertEqual(session.visibleDownloadNotice?.kind, .completed)
+
+        session.openDownloadsFromNotice()
+        XCTAssertNil(session.downloadNotice)
+        XCTAssertTrue(session.showsDownloads)
+    }
 }

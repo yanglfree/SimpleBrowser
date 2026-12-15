@@ -38,6 +38,7 @@ struct SiteControl: Codable, Equatable, Identifiable {
     var autoReader: SiteControlMode = .inherit
     var darkMode: SiteControlMode = .inherit
     var desktopUserAgent: SiteControlMode = .inherit
+    var updatedAt: Int64 = 0
 
     init(
         host: String,
@@ -46,7 +47,8 @@ struct SiteControl: Codable, Equatable, Identifiable {
         cosmeticCleanup: SiteControlMode = .inherit,
         autoReader: SiteControlMode = .inherit,
         darkMode: SiteControlMode = .inherit,
-        desktopUserAgent: SiteControlMode = .inherit
+        desktopUserAgent: SiteControlMode = .inherit,
+        updatedAt: Int64 = 0
     ) {
         self.host = host
         self.networkBlocking = networkBlocking
@@ -55,11 +57,12 @@ struct SiteControl: Codable, Equatable, Identifiable {
         self.autoReader = autoReader
         self.darkMode = darkMode
         self.desktopUserAgent = desktopUserAgent
+        self.updatedAt = max(0, updatedAt)
     }
 
     private enum CodingKeys: String, CodingKey {
         case host, networkBlocking, trackerBlocking, cosmeticCleanup, autoReader
-        case darkMode, desktopUserAgent
+        case darkMode, desktopUserAgent, updatedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -71,6 +74,7 @@ struct SiteControl: Codable, Equatable, Identifiable {
         autoReader = try container.decodeIfPresent(SiteControlMode.self, forKey: .autoReader) ?? .inherit
         darkMode = try container.decodeIfPresent(SiteControlMode.self, forKey: .darkMode) ?? .inherit
         desktopUserAgent = try container.decodeIfPresent(SiteControlMode.self, forKey: .desktopUserAgent) ?? .inherit
+        updatedAt = max(0, try container.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0)
     }
 
     var id: String { host }
@@ -317,7 +321,7 @@ enum BlockingPolicy {
         let control = siteControl(for: rawURL, controls: settings.siteControls)
         return EffectiveSiteControl(
             networkBlockingEnabled: resolve(control.networkBlocking, fallback: settings.blockAds),
-            trackerBlockingEnabled: resolve(control.trackerBlocking, fallback: settings.blockAds),
+            trackerBlockingEnabled: resolve(control.trackerBlocking, fallback: settings.blockTrackers),
             cosmeticCleanupEnabled: resolve(control.cosmeticCleanup, fallback: settings.blockAds),
             autoReaderEnabled: resolve(control.autoReader, fallback: false),
             webDarkMode: resolveWebDarkMode(control.darkMode, fallback: settings.webDarkMode),
@@ -365,5 +369,171 @@ enum BlockingPolicy {
         case .enabled: return .dark
         case .disabled: return .light
         }
+    }
+}
+
+struct SupplementCosmeticRule: Equatable {
+    let domains: [String]
+    let selector: String
+}
+
+enum CosmeticShadowPolicy {
+    static let maxHostSelectors = 64
+
+    static func extractCosmeticRules(fromSupplementJSON json: String) -> [SupplementCosmeticRule] {
+        guard let data = json.data(using: .utf8),
+              let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        var rules: [SupplementCosmeticRule] = []
+        for entry in entries {
+            guard let action = entry["action"] as? [String: Any],
+                  (action["type"] as? String) == "css-display-none",
+                  let rawSelector = action["selector"] as? String else {
+                continue
+            }
+            let selector = rawSelector.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isSafeSelector(selector),
+                  let trigger = entry["trigger"] as? [String: Any],
+                  let rawDomains = trigger["if-domain"] as? [String] else {
+                continue
+            }
+            let domains = rawDomains.compactMap(normalizedDomain)
+            guard !domains.isEmpty else { continue }
+            rules.append(SupplementCosmeticRule(domains: domains, selector: selector))
+        }
+        return rules
+    }
+
+    static func selectors(for rawURL: String, rules: [SupplementCosmeticRule]) -> [String] {
+        let host = URLPolicy.rawHost(rawURL).lowercased()
+        guard !host.isEmpty else { return [] }
+        var selectors: [String] = []
+        for rule in rules where matchesHost(host, domains: rule.domains) {
+            if !selectors.contains(rule.selector) {
+                selectors.append(rule.selector)
+                if selectors.count >= maxHostSelectors {
+                    break
+                }
+            }
+        }
+        return selectors
+    }
+
+    static func shadowCosmeticScript(selectors: [String]) -> String? {
+        guard !selectors.isEmpty,
+              let selectorsData = try? JSONSerialization.data(withJSONObject: selectors, options: []),
+              let selectorsJSON = String(data: selectorsData, encoding: .utf8),
+              let combinedData = try? JSONSerialization.data(withJSONObject: [selectors.joined(separator: ",")], options: []),
+              let combinedArrayJSON = String(data: combinedData, encoding: .utf8) else {
+            return nil
+        }
+        return """
+        (function(selectors, combinedList) {
+          var hostSelectors = combinedList[0] || '';
+          var id = '__minimalBrowserCosmeticRules';
+          var css = '';
+          for (var i = 0; i < selectors.length; i++) {
+            css += selectors[i] + '{display:none!important;}';
+          }
+          var roots = [];
+          var observer = null;
+          var hiddenCount = 0;
+
+          function plant(root) {
+            if (!root || root.__mbCosmetic === css) return false;
+            var container = root === document ? (document.head || document.documentElement) : root;
+            if (!container) return false;
+            var style = root === document ? document.getElementById(id) : root.__mbCosmeticNode;
+            if (!style || !style.isConnected) {
+              style = document.createElement('style');
+              style.id = id;
+              container.appendChild(style);
+              if (root !== document) root.__mbCosmeticNode = style;
+            }
+            style.textContent = css;
+            root.__mbCosmetic = css;
+            roots.push(root);
+            if (observer) {
+              observer.observe(root === document ? document.documentElement : root, { childList: true, subtree: true });
+            }
+            return true;
+          }
+
+          function hideMatches() {
+            if (!hostSelectors) return;
+            for (var r = 0; r < roots.length; r++) {
+              var matches;
+              try { matches = roots[r].querySelectorAll(hostSelectors); } catch (e) { continue; }
+              for (var k = 0; k < matches.length; k++) {
+                var el = matches[k];
+                if (el.getAttribute('__mbCleaned') === null) {
+                  el.setAttribute('__mbCleaned', '');
+                  el.style.setProperty('display', 'none', 'important');
+                  hiddenCount += 1;
+                }
+              }
+            }
+          }
+
+          if (!window.__mbCosmeticObserver) {
+            var pending = false;
+            observer = new MutationObserver(function() {
+              if (pending) return;
+              pending = true;
+              setTimeout(function() { pending = false; try { hideMatches(); } catch (e) {} }, 300);
+            });
+            window.__mbCosmeticObserver = observer;
+          } else {
+            observer = window.__mbCosmeticObserver;
+          }
+
+          plant(document);
+          var proto = Element.prototype;
+          if (!proto.__mbShadowPatched && typeof proto.attachShadow === 'function') {
+            var original = proto.attachShadow;
+            proto.attachShadow = function(init) {
+              var root = original.call(this, init);
+              try { plant(root); hideMatches(); } catch (e) {}
+              return root;
+            };
+            proto.__mbShadowPatched = true;
+          }
+
+          (function discover(root, depth) {
+            if (depth > 12) return;
+            var all = root.querySelectorAll('*');
+            for (var j = 0; j < all.length; j++) {
+              var shadow = all[j].shadowRoot;
+              if (shadow) { plant(shadow); discover(shadow, depth + 1); }
+            }
+          })(document, 0);
+
+          hideMatches();
+          return JSON.stringify({ hidden: hiddenCount, roots: roots.length });
+        })(\(selectorsJSON), \(combinedArrayJSON));
+        """
+    }
+
+    private static func normalizedDomain(_ raw: String) -> String? {
+        var domain = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while domain.hasPrefix("*") {
+            domain.removeFirst()
+        }
+        while domain.hasPrefix(".") {
+            domain.removeFirst()
+        }
+        return domain.isEmpty ? nil : domain
+    }
+
+    private static func matchesHost(_ host: String, domains: [String]) -> Bool {
+        domains.contains { domain in
+            host == domain || host.hasSuffix(".\(domain)")
+        }
+    }
+
+    private static func isSafeSelector(_ selector: String) -> Bool {
+        !selector.isEmpty && selector.count <= 512 &&
+            !selector.contains("<") && !selector.lowercased().contains("javascript:")
     }
 }

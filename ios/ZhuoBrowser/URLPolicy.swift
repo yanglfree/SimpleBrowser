@@ -81,6 +81,9 @@ enum URLPolicy {
     }
 
     static func rawHost(_ url: String) -> String {
+        if isHomeURL(url) {
+            return ""
+        }
         guard let host = hostOf(url) else {
             return ""
         }

@@ -285,4 +285,45 @@ final class BrowserSettingsTests: XCTestCase {
         XCTAssertEqual(WebAppearancePolicy.zoomPercent(for: "https://example.com/a", settings: settings), 150)
         XCTAssertTrue(WebAppearancePolicy.isDarkModeExcluded(for: "https://example.com", settings: settings))
     }
+
+    func testBlockTrackersAndSettingsUpdatedAtRoundTripAndLegacyDefaults() throws {
+        let defaults = BrowserSettings()
+        XCTAssertTrue(defaults.blockTrackers)
+        XCTAssertEqual(defaults.settingsUpdatedAt, 0)
+
+        let adsOff = BrowserSettings(blockAds: false)
+        XCTAssertFalse(adsOff.blockTrackers)
+
+        let legacyAdsOff = #"{"blockAds":false}"#.data(using: .utf8)!
+        let decodedLegacyOff = try JSONDecoder().decode(BrowserSettings.self, from: legacyAdsOff)
+        XCTAssertFalse(decodedLegacyOff.blockAds)
+        XCTAssertFalse(decodedLegacyOff.blockTrackers)
+        XCTAssertEqual(decodedLegacyOff.settingsUpdatedAt, 0)
+
+        let explicit = BrowserSettings(blockAds: true, blockTrackers: false, settingsUpdatedAt: 1_700_000_000_000)
+        let roundTripped = try JSONDecoder().decode(BrowserSettings.self, from: JSONEncoder().encode(explicit))
+        XCTAssertTrue(roundTripped.blockAds)
+        XCTAssertFalse(roundTripped.blockTrackers)
+        XCTAssertEqual(roundTripped.settingsUpdatedAt, 1_700_000_000_000)
+    }
+
+    @MainActor
+    func testUserSettingMutationsAdvanceSettingsUpdatedAt() throws {
+        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let session = BrowserSession(
+            persistence: BrowserPersistenceStore(directoryURL: directory, defaults: suiteDefaults)
+        )
+        XCTAssertEqual(session.settings.settingsUpdatedAt, 0)
+
+        session.setSearchEngine(.google)
+        let firstTimestamp = session.settings.settingsUpdatedAt
+        XCTAssertGreaterThan(firstTimestamp, 0)
+
+        session.setBlockAds(false)
+        XCTAssertFalse(session.settings.blockAds)
+        XCTAssertFalse(session.settings.blockTrackers)
+        XCTAssertGreaterThan(session.settings.settingsUpdatedAt, firstTimestamp)
+    }
 }

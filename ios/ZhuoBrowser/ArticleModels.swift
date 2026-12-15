@@ -113,6 +113,7 @@ struct SavedArticle: Identifiable, Codable, Equatable {
     var failedImageCount: Int
     var failure: ArticleSaveFailure
     var failureMessage: String
+    var bundleSha256: String?
 
     var isFailed: Bool {
         quality == .failed || failure != .none
@@ -122,7 +123,7 @@ struct SavedArticle: Identifiable, Codable, Equatable {
         case id, sourceUrl, canonicalUrl, title, author, excerpt, searchText
         case createdAt, updatedAt, readingPosition, tags, topics, notes, highlights
         case archived, quality, savedImageCount, failedImageCount
-        case failure, failureMessage
+        case failure, failureMessage, bundleSha256
     }
 
     init(
@@ -145,7 +146,8 @@ struct SavedArticle: Identifiable, Codable, Equatable {
         savedImageCount: Int = 0,
         failedImageCount: Int = 0,
         failure: ArticleSaveFailure = .none,
-        failureMessage: String = ""
+        failureMessage: String = "",
+        bundleSha256: String? = nil
     ) {
         self.id = id
         self.sourceUrl = sourceUrl
@@ -167,6 +169,7 @@ struct SavedArticle: Identifiable, Codable, Equatable {
         self.failedImageCount = failedImageCount
         self.failure = failure
         self.failureMessage = failureMessage
+        self.bundleSha256 = bundleSha256
     }
 
     init(from decoder: Decoder) throws {
@@ -191,6 +194,7 @@ struct SavedArticle: Identifiable, Codable, Equatable {
         failedImageCount = try container.decodeIfPresent(Int.self, forKey: .failedImageCount) ?? 0
         failure = try container.decodeIfPresent(ArticleSaveFailure.self, forKey: .failure) ?? .none
         failureMessage = try container.decodeIfPresent(String.self, forKey: .failureMessage) ?? ""
+        bundleSha256 = try container.decodeIfPresent(String.self, forKey: .bundleSha256)
     }
 }
 
@@ -278,8 +282,10 @@ enum ArticlePolicy {
         tag: String = "",
         topic: String = ""
     ) -> [SavedArticle] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let terms = query
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
         return articles.filter { article in
             switch scope {
             case .all:
@@ -300,14 +306,50 @@ enum ArticlePolicy {
                 guard article.topics.contains(topic) else { return false }
             }
 
-            guard !needle.isEmpty else { return true }
-            let haystack = ([article.title, article.author, article.sourceUrl, article.searchText]
-                + article.tags + article.topics + article.notes.map(\.text) + article.highlights.map(\.quote))
+            guard !terms.isEmpty else { return true }
+            let haystack = ([
+                article.title,
+                article.author,
+                article.sourceUrl,
+                article.canonicalUrl,
+                article.searchText
+            ]
+                + article.tags
+                + article.topics
+                + article.notes.map(\.text)
+                + article.highlights.map(\.quote))
                 .joined(separator: "\n")
                 .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            return haystack.contains(needle)
+            return terms.allSatisfy { haystack.contains($0) }
         }
         .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    static func normalizedReadingPosition(_ raw: Double) -> Double {
+        guard raw.isFinite, raw > 0 else { return 0 }
+        return raw
+    }
+
+    static func resolvedReadingScrollOffset(position raw: Double, scrollableHeight: Double) -> Double {
+        let normalized = normalizedReadingPosition(raw)
+        let boundedHeight = max(0, scrollableHeight.isFinite ? scrollableHeight : 0)
+        if normalized > 1.0 {
+            return min(boundedHeight, normalized)
+        }
+        return boundedHeight * min(normalized, 1.0)
+    }
+
+    static func recordingTombstone(
+        for article: SavedArticle,
+        in existing: [ArticleTombstone],
+        retentionSeconds: TimeInterval = 60 * 24 * 3600,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> [ArticleTombstone] {
+        let cutoff = now - retentionSeconds
+        let canonical = article.canonicalUrl.isEmpty ? article.sourceUrl : article.canonicalUrl
+        return existing.filter {
+            $0.deletedAt >= cutoff && $0.id != article.id
+        } + [ArticleTombstone(id: article.id, canonicalUrl: canonical, deletedAt: now)]
     }
 
     static func filtered(_ articles: [SavedArticle], query: String, archived: Bool) -> [SavedArticle] {

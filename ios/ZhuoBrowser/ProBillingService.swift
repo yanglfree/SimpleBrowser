@@ -12,20 +12,71 @@ final class ProBillingService: ObservableObject {
 
     private var storeProducts: [String: Product] = [:]
     private var updatesTask: Task<Void, Never>?
+    private var cancellables: Set<AnyCancellable> = []
     private var hasActivated = false
-    private let cacheKey = "zhuobrowser.iap.server-entitlement"
+    private let cacheKey: String
 
     var isPro: Bool {
-        entitlement?.isCurrentlyActive() == true
+        ProEntitlementPolicy.canUseCached(
+            entitlement,
+            nowMilliseconds: Date().timeIntervalSince1970 * 1_000
+        )
     }
 
-    init() {
+    init(observeAccount: Bool = true, cacheKey: String = "zhuobrowser.iap.server-entitlement") {
+        self.cacheKey = cacheKey
         entitlement = Self.loadCachedEntitlement(key: cacheKey)
+        if observeAccount {
+            let initialLoggedIn = AccountService.shared.isLoggedIn
+            let initialCloud = AccountService.shared.cloudProEntitlement
+            if !initialLoggedIn || initialCloud != nil {
+                refreshEntitlementForAccountChange(
+                    isLoggedIn: initialLoggedIn,
+                    cloudEntitlement: initialCloud
+                )
+            }
+            Publishers.CombineLatest(
+                AccountService.shared.$isLoggedIn,
+                AccountService.shared.$cloudProEntitlement
+            )
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] isLoggedIn, cloudEntitlement in
+                self?.refreshEntitlementForAccountChange(
+                    isLoggedIn: isLoggedIn,
+                    cloudEntitlement: cloudEntitlement
+                )
+            }
+            .store(in: &cancellables)
+        }
         updatesTask = Task { [weak self] in
             for await result in Transaction.updates {
                 guard let self else { return }
                 await self.process(result, reason: "transaction_update")
             }
+        }
+    }
+
+    func refreshEntitlementForAccountChange() {
+        refreshEntitlementForAccountChange(
+            isLoggedIn: AccountService.shared.isLoggedIn,
+            cloudEntitlement: AccountService.shared.cloudProEntitlement
+        )
+    }
+
+    func refreshEntitlementForAccountChange(
+        isLoggedIn: Bool,
+        cloudEntitlement: ProEntitlement?,
+        nowMilliseconds: TimeInterval = Date().timeIntervalSince1970 * 1_000
+    ) {
+        let resolved = ProEntitlementPolicy.resolveAccountChange(
+            current: entitlement,
+            cloudEntitlement: cloudEntitlement,
+            isLoggedIn: isLoggedIn,
+            nowMilliseconds: nowMilliseconds
+        )
+        if resolved != entitlement {
+            applyServerEntitlement(resolved)
         }
     }
 
@@ -145,6 +196,9 @@ final class ProBillingService: ObservableObject {
             let serverEnt = try await IapEntitlementAPI.shared.fetchEntitlement()
             if serverEnt?.isCurrentlyActive() == true {
                 applyServerEntitlement(serverEnt)
+                if AccountService.shared.isLoggedIn {
+                    await AccountService.shared.bindCurrentInstallForPro()
+                }
             } else if AccountService.shared.isLoggedIn,
                       let cloudEnt = await AccountService.shared.fetchCloudProEntitlement(),
                       cloudEnt.isCurrentlyActive() {
@@ -187,6 +241,9 @@ final class ProBillingService: ObservableObject {
                 return false
             }
             applyServerEntitlement(response.entitlement)
+            if AccountService.shared.isLoggedIn {
+                await AccountService.shared.bindCurrentInstallForPro()
+            }
             if response.needsFinishTransaction {
                 await transaction.finish()
             }

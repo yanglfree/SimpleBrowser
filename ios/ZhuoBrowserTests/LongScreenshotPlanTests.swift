@@ -37,4 +37,11 @@ final class LongScreenshotPlanTests: XCTestCase {
         XCTAssertLessThanOrEqual(pixelWidth * pixelHeight, LongScreenshotPlan.maxOutputPixels + 1)
         XCTAssertLessThan(width, 390)
     }
+
+    @MainActor
+    func testMeasureHeightScriptIncludesReaderAndMainSelectors() {
+        let script = LongScreenshotService.measureHeightScript
+        XCTAssertTrue(script.contains("__mb-reader"))
+        XCTAssertTrue(script.contains("main, article"))
+    }
 }

@@ -6,9 +6,17 @@ enum PageLoadErrorKind: String, Codable, Equatable {
     case timeout
     case dns
     case certificate
+    case crash
     case unknown
 
     static func classify(_ error: Error) -> PageLoadErrorKind {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return .none
+        }
+        if nsError.domain == "WebKitErrorDomain" && (nsError.code == 102 || nsError.code == 204) {
+            return .none
+        }
         let code = (error as? URLError)?.code
         switch code {
         case .cancelled:

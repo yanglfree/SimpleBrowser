@@ -83,4 +83,25 @@ final class FilterListCompilerTests: XCTestCase {
             )
         )
     }
+
+    func testSupplementRulesCompileIntoShadowSelectorsForMatchingHosts() throws {
+        let json = """
+        [
+          {"trigger":{"url-filter":"^https?://([^/]*\\\\.)?assets\\\\.msn\\\\.com/.*/thirdparty/adsdk/","resource-type":["script"]},"action":{"type":"block"}},
+          {"trigger":{"url-filter":".*","if-domain":["*msn.cn","*msn.com"]},"action":{"type":"css-display-none","selector":"csm-card[card-type=\\"nativead\\"]"}},
+          {"trigger":{"url-filter":".*","if-domain":["*msn.cn","*msn.com"]},"action":{"type":"css-display-none","selector":"csm-native-ad-card"}},
+          {"trigger":{"url-filter":".*","if-domain":["*msn.cn","*msn.com"]},"action":{"type":"css-display-none","selector":"display-ads"}},
+          {"trigger":{"url-filter":".*","if-domain":["*msn.cn","*msn.com"]},"action":{"type":"css-display-none","selector":"cs-native-ad-card-28"}}
+        ]
+        """
+        let rules = CosmeticShadowPolicy.extractCosmeticRules(fromSupplementJSON: json)
+        XCTAssertEqual(rules.count, 4)
+
+        let selectors = CosmeticShadowPolicy.selectors(for: "https://ntp.msn.com/edge/ntp", rules: rules)
+        XCTAssertEqual(
+            selectors,
+            ["csm-card[card-type=\"nativead\"]", "csm-native-ad-card", "display-ads", "cs-native-ad-card-28"]
+        )
+        XCTAssertNotNil(CosmeticShadowPolicy.shadowCosmeticScript(selectors: selectors))
+    }
 }

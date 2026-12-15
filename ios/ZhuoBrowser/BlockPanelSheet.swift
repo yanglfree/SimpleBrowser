@@ -69,7 +69,7 @@ struct BlockPanelSheet: View {
                     .accessibilityIdentifier("block-report-issue")
                     Button("全局拦截设置") {
                         dismissThen {
-                            session.showsSettings = true
+                            session.openSettings(.blocking)
                         }
                     }
                     .accessibilityIdentifier("block-global-settings")
@@ -102,12 +102,33 @@ struct BlockPanelSheet: View {
     }
 
     private func statRow(_ title: String, value: Int, icon: String) -> some View {
-        HStack {
+        let ratio = Self.barRatio(value: value, in: pageStats)
+        return HStack(spacing: 12) {
             Label(title, systemImage: icon)
-            Spacer()
+                .frame(width: 112, alignment: .leading)
+                .lineLimit(1)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(DesignTokens.surfaceSubtle)
+                    Capsule()
+                        .fill(DesignTokens.textSecondary.opacity(0.6))
+                        .frame(width: proxy.size.width * CGFloat(ratio))
+                }
+            }
+            .frame(height: 8)
             Text("\(value)")
-                .foregroundStyle(DesignTokens.textSecondary)
+                .font(.system(size: 13, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(DesignTokens.textPrimary)
+                .frame(minWidth: 32, alignment: .trailing)
         }
+    }
+
+    static func barRatio(value: Int, in stats: BlockStats) -> Double {
+        let peak = max(stats.ads, stats.trackers, stats.malicious, stats.popups, stats.cookieBanners)
+        guard peak > 0, value > 0 else { return 0 }
+        return min(1, Double(value) / Double(peak))
     }
 
     private func dismissThen(_ action: @escaping () -> Void) {

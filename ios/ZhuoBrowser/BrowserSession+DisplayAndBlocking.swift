@@ -53,7 +53,7 @@ extension BrowserSession {
             return
         }
         persistReaderSettings()
-        activeController?.applyReader(settings: readerSettings) { _ in }
+        activeController?.applyReader(settings: readerSettings, reportTelemetry: false) { _ in }
     }
 
     func applyUserAgentOnce(_ preference: UserAgentPreference) {
@@ -68,7 +68,11 @@ extension BrowserSession {
         ensureLive(current.id)
         activeController?.applyUserAgent(isDesktop: next)
         let target = next ? URLPolicy.desktopURL(for: current.url) : current.url
-        activeController?.load(target, rewriteDesktop: next)
+        if target == current.url {
+            activeController?.reload()
+        } else {
+            activeController?.load(target, rewriteDesktop: next)
+        }
         persist()
     }
 
@@ -89,20 +93,20 @@ extension BrowserSession {
         settings.siteUserAgentPreferences = WebAppearancePolicy.normalizedUserAgentPreferences(
             settings.siteUserAgentPreferences
         )
-        persistSettings()
+        persistSettings(markingUpdated: true)
         applyResolvedUserAgentToActive()
     }
 
     func setDefaultUserAgentPreference(_ preference: UserAgentPreference) {
         settings.defaultUserAgentPreference = preference
-        persistSettings()
+        persistSettings(markingUpdated: true)
         applyResolvedUserAgentToActive()
     }
 
     func resetUserAgentPreferences() {
         settings.defaultUserAgentPreference = .default
         settings.siteUserAgentPreferences = []
-        persistSettings()
+        persistSettings(markingUpdated: true)
         applyResolvedUserAgentToActive()
     }
 
@@ -117,14 +121,14 @@ extension BrowserSession {
 
     func setMinimumFontSize(_ size: Int) {
         settings.minimumFontSize = BrowserSettings.clampedMinimumFontSize(size)
-        persistSettings()
+        persistSettings(markingUpdated: true)
         controllers.values.forEach { $0.applyWebAppearance() }
         activeController?.reload()
     }
 
     func setWebDarkMode(_ preference: WebDarkModePreference) {
         settings.webDarkMode = preference
-        persistSettings()
+        persistSettings(markingUpdated: true)
         controllers.values.forEach { $0.applyWebAppearance() }
     }
 
@@ -147,7 +151,7 @@ extension BrowserSession {
         settings.webDarkModeExcludedHosts = WebAppearancePolicy.normalizedHosts(
             settings.webDarkModeExcludedHosts
         )
-        persistSettings()
+        persistSettings(markingUpdated: true)
         activeController?.applyWebAppearance()
     }
 
@@ -169,7 +173,7 @@ extension BrowserSession {
             settings.siteZoomRatios.append(SiteZoomRatio(host: host, percent: clamped))
         }
         settings.siteZoomRatios = WebAppearancePolicy.normalizedZoomRatios(settings.siteZoomRatios)
-        persistSettings()
+        persistSettings(markingUpdated: true)
         activeController?.applyWebAppearance()
     }
 
@@ -342,18 +346,23 @@ extension BrowserSession {
     func setCurrentSiteControl(_ control: SiteControl) {
         let host = URLPolicy.rawHost(activeTab?.url ?? "").lowercased()
         guard !host.isEmpty else { return }
+        let previousDesktop = activeTab.map { effectiveSiteControl(for: $0.url).desktopUserAgentEnabled }
         var normalized = control
         normalized.host = host
+        normalized.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
         settings.siteControls.removeAll { $0.host == host }
         if normalized.hasOverride {
             settings.siteControls.append(normalized)
         }
         settings.siteControls = BlockingPolicy.normalizedSiteControls(settings.siteControls)
-        persistSettings()
+        persistSettings(markingUpdated: true)
         controllers.values.forEach { $0.applyContentBlocker() }
         if let current = activeTab, !URLPolicy.isHomeURL(current.url) {
             activeController?.applyWebAppearance(for: current.url)
-            applyResolvedUserAgentToActive()
+            let nextDesktop = effectiveSiteControl(for: current.url).desktopUserAgentEnabled
+            if previousDesktop != nextDesktop {
+                applyResolvedUserAgentToActive()
+            }
         } else {
             activeController?.reload()
         }
@@ -362,7 +371,7 @@ extension BrowserSession {
     func setRuleStrength(_ strength: RuleStrength) {
         guard settings.ruleStrength != strength else { return }
         settings.ruleStrength = strength
-        persistSettings()
+        persistSettings(markingUpdated: true)
         activeController?.reload()
     }
 
@@ -457,6 +466,7 @@ extension BrowserSession {
                 return
             }
             self.update(tabID: tabID) { $0.isReader = true }
+            self.restoreStoredScroll(tabID: current.id, promptIfActive: true)
             self.persist()
         }
     }
@@ -499,7 +509,15 @@ extension BrowserSession {
 
     func setBlockAds(_ enabled: Bool) {
         settings.blockAds = enabled
-        persistSettings()
+        settings.blockTrackers = enabled
+        persistSettings(markingUpdated: true)
+        controllers.values.forEach { $0.applyContentBlocker() }
+        activeController?.reload()
+    }
+
+    func setBlockTrackers(_ enabled: Bool) {
+        settings.blockTrackers = enabled
+        persistSettings(markingUpdated: true)
         controllers.values.forEach { $0.applyContentBlocker() }
         activeController?.reload()
     }
@@ -636,8 +654,11 @@ extension BrowserSession {
             settings.siteControls = []
             persistAllowList()
             persistSitePermissions()
-            persistSettings()
-            controllers.values.forEach { $0.applyContentBlocker() }
+            persistSettings(markingUpdated: true)
+            controllers.values.forEach {
+                $0.applyContentBlocker()
+                $0.applyWebAppearance()
+            }
         }
         var dataTypes = Set<String>()
         if selection.cookies {

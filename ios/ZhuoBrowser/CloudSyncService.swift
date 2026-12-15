@@ -1,4 +1,11 @@
+import CryptoKit
 import Foundation
+
+struct CrossPlatformSettingsMergeResult {
+    let merged: [String: Any]
+    let appliedRemote: Bool
+    let updatedAtMs: Int64
+}
 
 enum CloudSyncEngine {
     static let tombstoneRetentionSeconds: TimeInterval = 60 * 24 * 3600
@@ -14,6 +21,52 @@ enum CloudSyncEngine {
     static func normalizeSeconds(_ raw: Double?, fallback: TimeInterval) -> TimeInterval {
         guard let raw, raw.isFinite, raw > 0 else { return fallback }
         return raw >= 10_000_000_000 ? raw / 1000.0 : raw
+    }
+
+    static func normalizeTimestampMs(_ raw: Any?, fallbackMs: Int64 = 0) -> Int64 {
+        guard let value = (raw as? NSNumber)?.doubleValue, value.isFinite, value > 0 else {
+            return fallbackMs
+        }
+        if value < 10_000_000_000 {
+            return Int64((value * 1000.0).rounded())
+        }
+        return Int64(value.rounded())
+    }
+
+    static func mergeCrossPlatformSettings(
+        local: [String: Any],
+        remote: [String: Any]?
+    ) -> CrossPlatformSettingsMergeResult {
+        let localUpdatedAt = normalizeTimestampMs(local["updatedAt"], fallbackMs: 0)
+        guard let remote else {
+            var copy = local
+            copy["updatedAt"] = localUpdatedAt
+            return CrossPlatformSettingsMergeResult(
+                merged: copy,
+                appliedRemote: false,
+                updatedAtMs: localUpdatedAt
+            )
+        }
+        let remoteUpdatedAt = normalizeTimestampMs(remote["updatedAt"], fallbackMs: 0)
+        if remoteUpdatedAt > localUpdatedAt {
+            var merged = local
+            for (key, value) in remote where key != "updatedAt" {
+                merged[key] = value
+            }
+            merged["updatedAt"] = remoteUpdatedAt
+            return CrossPlatformSettingsMergeResult(
+                merged: merged,
+                appliedRemote: true,
+                updatedAtMs: remoteUpdatedAt
+            )
+        }
+        var copy = local
+        copy["updatedAt"] = localUpdatedAt
+        return CrossPlatformSettingsMergeResult(
+            merged: copy,
+            appliedRemote: false,
+            updatedAtMs: localUpdatedAt
+        )
     }
 
     static func mergeBookmarks(
@@ -206,41 +259,157 @@ enum CloudSyncEngine {
         return (folders, items, tombstones)
     }
 
+    static func parseSiteControlsPayload(_ raw: Any?) -> [SiteControl] {
+        guard let payload = raw as? [String: Any],
+              let list = payload["controls"] as? [[String: Any]] else {
+            return []
+        }
+        return list.compactMap { row in
+            guard let host = row["host"] as? String else { return nil }
+            let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !trimmedHost.isEmpty else { return nil }
+            return SiteControl(
+                host: trimmedHost,
+                networkBlocking: SiteControlMode(rawValue: (row["networkBlocking"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
+                trackerBlocking: SiteControlMode(rawValue: (row["trackerBlocking"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
+                cosmeticCleanup: SiteControlMode(rawValue: (row["cosmeticCleanup"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
+                autoReader: SiteControlMode(rawValue: (row["autoReader"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
+                darkMode: SiteControlMode(rawValue: (row["darkMode"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
+                desktopUserAgent: SiteControlMode(rawValue: (row["desktopUserAgent"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
+                updatedAt: normalizeTimestampMs(row["updatedAt"], fallbackMs: 0)
+            )
+        }
+    }
+
     static func mergeSiteControls(
         local: [SiteControl],
         remote: [SiteControl]
     ) -> [SiteControl] {
         var map: [String: SiteControl] = [:]
-        for item in local {
-            map[item.host.lowercased()] = item
-        }
-        for item in remote {
-            let key = item.host.lowercased()
-            if map[key] == nil || item.hasOverride {
-                map[key] = item
+        for rawItem in local {
+            var item = rawItem
+            item.host = rawItem.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !item.host.isEmpty else { continue }
+            if let existing = map[item.host] {
+                if item.updatedAt > existing.updatedAt {
+                    map[item.host] = item
+                }
+            } else {
+                map[item.host] = item
             }
         }
-        return BlockingPolicy.normalizedSiteControls(Array(map.values))
+        for rawItem in remote {
+            var item = rawItem
+            item.host = rawItem.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !item.host.isEmpty else { continue }
+            guard let existing = map[item.host] else {
+                map[item.host] = item
+                continue
+            }
+            if item.updatedAt > 0 || existing.updatedAt > 0 {
+                if item.updatedAt > existing.updatedAt {
+                    map[item.host] = item
+                }
+            } else if item.hasOverride {
+                map[item.host] = item
+            }
+        }
+        return map.keys.sorted().compactMap { map[$0] }
+    }
+
+    static func parseArticlesMetaPayload(_ raw: Any?) -> (articles: [[String: Any]], tombstones: [ArticleTombstone]) {
+        guard let dict = raw as? [String: Any] else { return ([], []) }
+        let fallback = Date().timeIntervalSince1970
+        let articles = dict["articles"] as? [[String: Any]] ?? []
+        let tombstones: [ArticleTombstone] = (dict["tombstones"] as? [[String: Any]] ?? []).compactMap { td in
+            guard let id = td["id"] as? String, !id.isEmpty else { return nil }
+            let canonical = (td["canonicalUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ArticleTombstone(
+                id: id,
+                canonicalUrl: canonical?.isEmpty == false ? canonical : nil,
+                deletedAt: normalizeSeconds((td["deletedAt"] as? NSNumber)?.doubleValue, fallback: fallback)
+            )
+        }
+        return (articles, tombstones)
     }
 
     static func mergeArticlesMetadata(
         local: [SavedArticle],
         remoteDicts: [[String: Any]],
-        tombstones: [ArticleTombstone]
+        tombstones: [ArticleTombstone],
+        now: TimeInterval = Date().timeIntervalSince1970
     ) -> [SavedArticle] {
-        let deletedIDs = Set(tombstones.map(\.id))
-        var map: [String: SavedArticle] = [:]
-        for art in local where !deletedIDs.contains(art.id) {
-            map[normalizeComparableURL(art.canonicalUrl.isEmpty ? art.sourceUrl : art.canonicalUrl)] = art
+        mergeArticlesMeta(
+            local: local,
+            remoteDicts: remoteDicts,
+            localTombstones: tombstones,
+            remoteTombstones: [],
+            now: now
+        ).articles
+    }
+
+    static func mergeArticlesMeta(
+        local: [SavedArticle],
+        remoteDicts: [[String: Any]],
+        localTombstones: [ArticleTombstone],
+        remoteTombstones: [ArticleTombstone],
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> (articles: [SavedArticle], tombstones: [ArticleTombstone]) {
+        let cutoff = now - tombstoneRetentionSeconds
+        var tbMap: [String: ArticleTombstone] = [:]
+        for tb in (localTombstones + remoteTombstones) where tb.deletedAt >= cutoff {
+            let key: String
+            if let canonical = tb.canonicalUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !canonical.isEmpty {
+                key = "u:\(normalizeComparableURL(canonical))"
+            } else {
+                key = "i:\(tb.id)"
+            }
+            if let existing = tbMap[key] {
+                if tb.deletedAt > existing.deletedAt { tbMap[key] = tb }
+            } else {
+                tbMap[key] = tb
+            }
         }
+
+        var deletedIDs: [String: TimeInterval] = [:]
+        var deletedURLs: [String: TimeInterval] = [:]
+        for tb in tbMap.values {
+            deletedIDs[tb.id] = max(deletedIDs[tb.id] ?? 0, tb.deletedAt)
+            if let canonical = tb.canonicalUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !canonical.isEmpty {
+                let norm = normalizeComparableURL(canonical)
+                deletedURLs[norm] = max(deletedURLs[norm] ?? 0, tb.deletedAt)
+            }
+        }
+
+        var map: [String: SavedArticle] = [:]
+        for art in local {
+            let rawCanonical = art.canonicalUrl.isEmpty ? art.sourceUrl : art.canonicalUrl
+            let norm = normalizeComparableURL(rawCanonical)
+            guard !norm.isEmpty else { continue }
+            let delAt = max(deletedIDs[art.id] ?? 0, deletedURLs[norm] ?? 0)
+            if delAt >= art.updatedAt { continue }
+            if let existing = map[norm] {
+                if art.updatedAt > existing.updatedAt { map[norm] = art }
+            } else {
+                map[norm] = art
+            }
+        }
+
         for rd in remoteDicts {
-            guard let id = rd["id"] as? String, !deletedIDs.contains(id),
-                  let sourceUrl = rd["sourceUrl"] as? String else { continue }
-            let canonicalUrl = (rd["canonicalUrl"] as? String) ?? sourceUrl
+            guard let id = rd["id"] as? String, !id.isEmpty,
+                  let sourceUrl = rd["sourceUrl"] as? String, !sourceUrl.isEmpty else { continue }
+            let rawCanonical = (rd["canonicalUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let canonicalUrl = (rawCanonical?.isEmpty == false ? rawCanonical! : sourceUrl)
             let key = normalizeComparableURL(canonicalUrl)
-            let created = normalizeSeconds((rd["createdAt"] as? NSNumber)?.doubleValue, fallback: Date().timeIntervalSince1970)
+            guard !key.isEmpty else { continue }
+            let created = normalizeSeconds((rd["createdAt"] as? NSNumber)?.doubleValue, fallback: now)
             let updated = normalizeSeconds((rd["updatedAt"] as? NSNumber)?.doubleValue, fallback: created)
-            let readingPosition = (rd["readingPosition"] as? NSNumber)?.doubleValue ?? 0
+            let delAt = max(deletedIDs[id] ?? 0, deletedURLs[key] ?? 0)
+            if delAt >= updated { continue }
+
+            let readingPosition = ArticlePolicy.normalizedReadingPosition(
+                (rd["readingPosition"] as? NSNumber)?.doubleValue ?? 0
+            )
 
             let highlights: [ArticleHighlight] = (rd["highlights"] as? [[String: Any]] ?? []).compactMap { hd in
                 guard let hid = hd["id"] as? String, let quote = hd["quote"] as? String else { return nil }
@@ -260,45 +429,105 @@ enum CloudSyncEngine {
                 return ArticleNote(id: nid, text: text, createdAt: nc, updatedAt: nu)
             }
 
-            if var existing = map[key] {
-                if updated > existing.updatedAt {
-                    existing.readingPosition = max(existing.readingPosition, readingPosition)
-                    existing.updatedAt = updated
-                    existing.archived = (rd["isArchived"] as? Bool) ?? existing.archived
+            let excerpt = rd["excerpt"] as? String ?? ""
+            let candidate = SavedArticle(
+                id: id,
+                sourceUrl: sourceUrl,
+                canonicalUrl: canonicalUrl,
+                title: rd["title"] as? String ?? sourceUrl,
+                author: rd["author"] as? String ?? "",
+                excerpt: excerpt,
+                searchText: excerpt,
+                createdAt: created,
+                updatedAt: updated,
+                readingPosition: readingPosition,
+                tags: ArticlePolicy.normalizedLabels(rd["tags"] as? [String] ?? []),
+                topics: ArticlePolicy.normalizedLabels(rd["topics"] as? [String] ?? []),
+                notes: notes,
+                highlights: highlights,
+                archived: rd["isArchived"] as? Bool ?? false,
+                quality: ArticleQuality(rawValue: rd["quality"] as? String ?? "") ?? .partial,
+                bundleSha256: rd["bundleSha256"] as? String
+            )
+
+            if let existing = map[key] {
+                let candidateWins = candidate.updatedAt > existing.updatedAt
+                var merged = candidateWins ? candidate : existing
+                let loser = candidateWins ? existing : candidate
+
+                merged.readingPosition = (merged.readingPosition > 0 || merged.updatedAt > loser.updatedAt)
+                    ? merged.readingPosition
+                    : loser.readingPosition
+                if existing.searchText.count > existing.excerpt.count && merged.searchText == merged.excerpt {
+                    merged.searchText = existing.searchText
                 }
-                let existingH = Set(existing.highlights.map(\.id))
-                existing.highlights.append(contentsOf: highlights.filter { !existingH.contains($0.id) })
-                let existingN = Set(existing.notes.map(\.id))
-                existing.notes.append(contentsOf: notes.filter { !existingN.contains($0.id) })
-                map[key] = existing
+                if merged.bundleSha256 == nil {
+                    merged.bundleSha256 = existing.bundleSha256
+                }
+                merged.highlights = mergeHighlightsLWW(existing.highlights, candidate.highlights)
+                merged.notes = mergeNotesLWW(existing.notes, candidate.notes)
+                map[key] = merged
             } else {
-                map[key] = SavedArticle(
-                    id: id,
-                    sourceUrl: sourceUrl,
-                    canonicalUrl: canonicalUrl,
-                    title: rd["title"] as? String ?? sourceUrl,
-                    author: rd["author"] as? String ?? "",
-                    excerpt: rd["excerpt"] as? String ?? "",
-                    searchText: rd["excerpt"] as? String ?? "",
-                    createdAt: created,
-                    updatedAt: updated,
-                    readingPosition: readingPosition,
-                    tags: rd["tags"] as? [String] ?? [],
-                    topics: rd["topics"] as? [String] ?? [],
-                    notes: notes,
-                    highlights: highlights,
-                    archived: rd["isArchived"] as? Bool ?? false,
-                    quality: ArticleQuality(rawValue: rd["quality"] as? String ?? "") ?? .partial
-                )
+                map[key] = candidate
             }
         }
-        return Array(map.values).sorted { $0.updatedAt > $1.updatedAt }
+
+        let mergedArticles = Array(map.values).sorted { $0.updatedAt > $1.updatedAt }
+        let liveByID = Dictionary(uniqueKeysWithValues: mergedArticles.map { ($0.id, $0) })
+        let activeTombstones = tbMap.values.filter { tb in
+            if let live = liveByID[tb.id], live.updatedAt > tb.deletedAt {
+                return false
+            }
+            if let canonical = tb.canonicalUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !canonical.isEmpty,
+               let live = map[normalizeComparableURL(canonical)],
+               live.updatedAt > tb.deletedAt {
+                return false
+            }
+            return true
+        }
+        return (mergedArticles, Array(activeTombstones))
+    }
+
+    private static func mergeHighlightsLWW(
+        _ local: [ArticleHighlight],
+        _ remote: [ArticleHighlight]
+    ) -> [ArticleHighlight] {
+        var byID: [String: ArticleHighlight] = [:]
+        for h in local + remote {
+            if let existing = byID[h.id] {
+                if h.createdAt > existing.createdAt { byID[h.id] = h }
+            } else {
+                byID[h.id] = h
+            }
+        }
+        return byID.values.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    private static func mergeNotesLWW(
+        _ local: [ArticleNote],
+        _ remote: [ArticleNote]
+    ) -> [ArticleNote] {
+        var byID: [String: ArticleNote] = [:]
+        for note in local + remote {
+            if let existing = byID[note.id] {
+                if note.updatedAt > existing.updatedAt {
+                    byID[note.id] = note
+                }
+            } else {
+                byID[note.id] = note
+            }
+        }
+        return byID.values.sorted { $0.createdAt < $1.createdAt }
     }
 }
 
 @MainActor
 final class CloudSyncService {
     static let shared = CloudSyncService()
+
+    private let defaults = UserDefaults.standard
+    private let lastReaderDigestKey = "zhuobrowser.sync.lastReaderDigest"
 
     private init() {}
 
@@ -320,6 +549,7 @@ final class CloudSyncService {
         var remoteTombstones: [BookmarkTombstone] = []
         var remoteSiteControls: [SiteControl] = []
         var remoteArticleDicts: [[String: Any]] = []
+        var remoteArticleTombstones: [ArticleTombstone] = []
         var remoteSettings: [String: Any]?
         var remoteDevices: [RemoteDeviceTabGroup] = []
 
@@ -357,27 +587,13 @@ final class CloudSyncService {
                 }
                 if let sc = scopes["site_controls"] as? [String: Any] {
                     baseVersions["site_controls"] = (sc["version"] as? NSNumber)?.intValue ?? 0
-                    if let payload = sc["payload"] as? [String: Any],
-                       let list = payload["controls"] as? [[String: Any]] {
-                        remoteSiteControls = list.compactMap { row in
-                            guard let host = row["host"] as? String else { return nil }
-                            return SiteControl(
-                                host: host,
-                                networkBlocking: SiteControlMode(rawValue: (row["networkBlocking"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
-                                trackerBlocking: SiteControlMode(rawValue: (row["trackerBlocking"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
-                                cosmeticCleanup: SiteControlMode(rawValue: (row["cosmeticCleanup"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
-                                autoReader: SiteControlMode(rawValue: (row["autoReader"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
-                                darkMode: SiteControlMode(rawValue: (row["darkMode"] as? NSNumber)?.intValue ?? 0) ?? .inherit,
-                                desktopUserAgent: SiteControlMode(rawValue: (row["desktopUserAgent"] as? NSNumber)?.intValue ?? 0) ?? .inherit
-                            )
-                        }
-                    }
+                    remoteSiteControls = CloudSyncEngine.parseSiteControlsPayload(sc["payload"])
                 }
                 if includeArticles, let am = scopes["articles_meta"] as? [String: Any] {
                     baseVersions["articles_meta"] = (am["version"] as? NSNumber)?.intValue ?? 0
-                    if let payload = am["payload"] as? [String: Any] {
-                        remoteArticleDicts = payload["articles"] as? [[String: Any]] ?? []
-                    }
+                    let parsed = CloudSyncEngine.parseArticlesMetaPayload(am["payload"])
+                    remoteArticleDicts = parsed.articles
+                    remoteArticleTombstones = parsed.tombstones
                 }
             }
 
@@ -407,19 +623,31 @@ final class CloudSyncService {
                 tombstones: mergedBookmarks.tombstones
             )
 
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+
+            var didApplySiteControls = false
             if !remoteSiteControls.isEmpty {
                 session.settings.siteControls = CloudSyncEngine.mergeSiteControls(
                     local: session.settings.siteControls,
                     remote: remoteSiteControls
                 )
                 session.persistSettings()
+                didApplySiteControls = true
             }
 
-            if let remoteSettings {
-                applyCrossPlatformSettings(remoteSettings, session: session)
+            let localTimestampMs = resolveLocalSettingsUpdatedAtMs(session: session, nowMs: nowMs)
+            let localSettingsPayload = encodeCrossPlatformSettings(session: session, updatedAtMs: localTimestampMs)
+            let settingsMerge = CloudSyncEngine.mergeCrossPlatformSettings(
+                local: localSettingsPayload,
+                remote: remoteSettings
+            )
+            if settingsMerge.appliedRemote {
+                applyCrossPlatformSettings(settingsMerge.merged, session: session, updatedAtMs: settingsMerge.updatedAtMs)
+            } else if didApplySiteControls {
+                refreshSessionPresentation(session: session)
             }
 
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let pushSettingsUpdatedAtMs = settingsMerge.updatedAtMs > 0 ? settingsMerge.updatedAtMs : nowMs
             var pushScopes: [String: Any] = [
                 "bookmarks": [
                     "baseVersion": baseVersions["bookmarks"] ?? 0,
@@ -433,7 +661,7 @@ final class CloudSyncService {
                 "settings": [
                     "baseVersion": baseVersions["settings"] ?? 0,
                     "encryptionMode": "none",
-                    "payload": encodeCrossPlatformSettings(session: session, nowMs: nowMs)
+                    "payload": encodeCrossPlatformSettings(session: session, updatedAtMs: pushSettingsUpdatedAtMs)
                 ],
                 "site_controls": [
                     "baseVersion": baseVersions["site_controls"] ?? 0,
@@ -448,7 +676,7 @@ final class CloudSyncService {
                                 "autoReader": c.autoReader.rawValue,
                                 "darkMode": c.darkMode.rawValue,
                                 "desktopUserAgent": c.desktopUserAgent.rawValue,
-                                "updatedAt": nowMs
+                                "updatedAt": c.updatedAt > 0 ? c.updatedAt : nowMs
                             ]
                         },
                         "tombstones": [],
@@ -458,16 +686,20 @@ final class CloudSyncService {
             ]
 
             if includeArticles {
-                let mergedArticles = CloudSyncEngine.mergeArticlesMetadata(
+                let mergedArticles = CloudSyncEngine.mergeArticlesMeta(
                     local: session.articles.articles,
                     remoteDicts: remoteArticleDicts,
-                    tombstones: session.articleTombstones
+                    localTombstones: session.articleTombstones + session.articles.tombstones,
+                    remoteTombstones: remoteArticleTombstones
                 )
-                session.articles.replaceArticlesFromSync(mergedArticles)
+                session.articles.replaceArticlesFromSync(mergedArticles.articles)
+                session.articles.replaceTombstonesFromSync(mergedArticles.tombstones)
+                session.articleTombstones = mergedArticles.tombstones
+                session.persistLibrary()
                 pushScopes["articles_meta"] = [
                     "baseVersion": baseVersions["articles_meta"] ?? 0,
                     "encryptionMode": "none",
-                    "payload": encodeArticlesMeta(mergedArticles, tombstones: session.articleTombstones, nowMs: nowMs)
+                    "payload": encodeArticlesMeta(mergedArticles.articles, tombstones: mergedArticles.tombstones, nowMs: nowMs)
                 ]
             }
 
@@ -509,9 +741,12 @@ final class CloudSyncService {
                             remoteTombstones = parsed.tombstones
                         } else if scope == "settings" {
                             remoteSettings = c["currentPayload"] as? [String: Any]
-                        } else if scope == "articles_meta",
-                                  let payload = c["currentPayload"] as? [String: Any] {
-                            remoteArticleDicts = payload["articles"] as? [[String: Any]] ?? []
+                        } else if scope == "site_controls" {
+                            remoteSiteControls = CloudSyncEngine.parseSiteControlsPayload(c["currentPayload"])
+                        } else if scope == "articles_meta" {
+                            let parsed = CloudSyncEngine.parseArticlesMetaPayload(c["currentPayload"])
+                            remoteArticleDicts = parsed.articles
+                            remoteArticleTombstones = parsed.tombstones
                         }
                     }
                     continue
@@ -520,6 +755,11 @@ final class CloudSyncService {
                     account.updateSyncState(error: "云端推送失败 (HTTP \(http.statusCode))")
                     return
                 }
+                if session.settings.settingsUpdatedAt != pushSettingsUpdatedAtMs {
+                    session.settings.settingsUpdatedAt = pushSettingsUpdatedAtMs
+                    session.persistSettings()
+                }
+                recordSyncedReaderDigest(session.readerSettings)
                 account.scopeVersions = baseVersions
                 if includeArticles {
                     await syncArticleBundles(session: session, account: account, token: token)
@@ -538,13 +778,18 @@ final class CloudSyncService {
         for article in session.articles.articles where !article.isFailed {
             if session.articles.hasContent(for: article) {
                 guard uploaded < 5, let bundle = session.articles.readLocalBundle(for: article) else { continue }
+                let bodyHTML = ArticleStore.extractedBodyHTMLForSync(from: bundle.html)
+                let digest = ArticleStore.bundleDigest(html: bodyHTML, markdown: bundle.markdown, text: bundle.text)
+                if article.bundleSha256 == digest {
+                    continue
+                }
                 let safeId = article.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? article.id
                 guard let payload = try? JSONSerialization.data(withJSONObject: [
-                    "html": bundle.html,
+                    "html": bodyHTML,
                     "markdown": bundle.markdown,
                     "text": bundle.text
                 ]) else { continue }
-                _ = try? await account.dataWithFallback { base in
+                if let (_, http) = try? await account.dataWithFallback(buildRequest: { base in
                     guard let url = URL(string: "\(base)/api/sync/v3/articles/\(safeId)/bundle") else { return nil }
                     var req = URLRequest(url: url, timeoutInterval: 20)
                     req.httpMethod = "PUT"
@@ -552,8 +797,10 @@ final class CloudSyncService {
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.httpBody = payload
                     return req
+                }), (200..<300).contains(http.statusCode) {
+                    session.articles.markBundleSynced(for: article.id, sha256: digest)
+                    uploaded += 1
                 }
-                uploaded += 1
             } else {
                 let safeId = article.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? article.id
                 guard let (data, http) = try? await account.dataWithFallback(buildRequest: { base in
@@ -565,17 +812,30 @@ final class CloudSyncService {
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let html = json["html"] as? String, !html.isEmpty else { continue }
                 let markdown = json["markdown"] as? String ?? ""
-                let text = json["text"] as? String ?? article.searchText
-                session.articles.writeSyncedBundle(for: article.id, html: html, markdown: markdown, text: text)
+                let text = json["text"] as? String ?? ""
+                session.articles.writeSyncedBundle(
+                    for: article.id,
+                    html: html,
+                    markdown: markdown,
+                    text: text,
+                    sha256: article.bundleSha256
+                )
             }
         }
     }
 
-    private func applyCrossPlatformSettings(_ dict: [String: Any], session: BrowserSession) {
+    private func applyCrossPlatformSettings(
+        _ dict: [String: Any],
+        session: BrowserSession,
+        updatedAtMs: Int64
+    ) {
         if let blockAds = dict["blockAds"] as? Bool {
             session.settings.blockAds = blockAds
         }
-        if let strengthInt = dict["ruleStrength"] as? Int,
+        if let blockTrackers = dict["blockTrackers"] as? Bool {
+            session.settings.blockTrackers = blockTrackers
+        }
+        if let strengthInt = (dict["ruleStrength"] as? NSNumber)?.intValue,
            let strength = RuleStrength(rawValue: strengthInt) {
             session.settings.ruleStrength = strength
         }
@@ -587,7 +847,7 @@ final class CloudSyncService {
             case "duckduckgo": session.settings.searchEngine = .duckDuckGo
             default: break
             }
-        } else if let engineInt = dict["searchEngine"] as? Int,
+        } else if let engineInt = (dict["searchEngine"] as? NSNumber)?.intValue,
                   let engine = SearchEngine(rawValue: engineInt) {
             session.settings.searchEngine = engine
         }
@@ -597,37 +857,50 @@ final class CloudSyncService {
         if let suggestions = dict["searchSuggestionsEnabled"] as? Bool {
             session.settings.searchSuggestionsEnabled = suggestions
         }
-        if let appearanceInt = dict["appearance"] as? Int,
+        if let appearanceInt = (dict["appearance"] as? NSNumber)?.intValue,
            let appearance = AppearanceMode(rawValue: appearanceInt) {
             session.settings.appearance = appearance
         }
-        if let webDarkInt = dict["webDarkMode"] as? Int,
+        if let webDarkInt = (dict["webDarkMode"] as? NSNumber)?.intValue,
            let webDark = WebDarkModePreference(rawValue: webDarkInt) {
             session.settings.webDarkMode = webDark
         }
         if let excluded = dict["webDarkModeExcludedHosts"] as? [String] {
             session.settings.webDarkModeExcludedHosts = excluded
         }
-        if let minFont = dict["minimumFontSize"] as? Int {
-            session.settings.minimumFontSize = minFont
+        if let minFont = (dict["minimumFontSize"] as? NSNumber)?.intValue {
+            session.settings.minimumFontSize = BrowserSettings.clampedMinimumFontSize(minFont)
         }
-        if let readerFont = dict["readerFontSize"] as? Int {
-            session.readerSettings.fontSize = readerFont
+        if let readerFont = (dict["readerFontSize"] as? NSNumber)?.intValue {
+            session.readerSettings.fontSize = min(ReaderSettings.fontMax, max(ReaderSettings.fontMin, readerFont))
         }
-        if let readerLine = dict["readerLineHeight"] as? Int {
-            session.readerSettings.lineHeightIndex = readerLine
+        if let readerLine = (dict["readerLineHeight"] as? NSNumber)?.intValue {
+            session.readerSettings.lineHeightIndex = ReaderSettings.lineHeightIndex(forPercent: readerLine)
         }
-        if let paperInt = dict["readerPaper"] as? Int,
+        if let paperInt = (dict["readerPaper"] as? NSNumber)?.intValue,
            let paper = ReaderPaper(rawValue: paperInt) {
             session.readerSettings.paper = paper
         }
+        session.settings.settingsUpdatedAt = updatedAtMs
         session.persistSettings()
         session.persistReaderSettings()
+        recordSyncedReaderDigest(session.readerSettings)
+        refreshSessionPresentation(session: session)
     }
 
-    private func encodeCrossPlatformSettings(session: BrowserSession, nowMs: Int64) -> [String: Any] {
+    private func refreshSessionPresentation(session: BrowserSession) {
+        ContentBlocker.shared.prepare()
+        session.controllers.values.forEach {
+            $0.applyContentBlocker()
+            $0.applyWebAppearance()
+        }
+        session.refreshReader()
+    }
+
+    private func encodeCrossPlatformSettings(session: BrowserSession, updatedAtMs: Int64) -> [String: Any] {
         [
             "blockAds": session.settings.blockAds,
+            "blockTrackers": session.settings.blockTrackers,
             "ruleStrength": session.settings.ruleStrength.rawValue,
             "searchEngine": session.settings.searchEngine.rawValue,
             "customSearchTemplate": session.settings.customSearchTemplate,
@@ -637,16 +910,43 @@ final class CloudSyncService {
             "webDarkModeExcludedHosts": session.settings.webDarkModeExcludedHosts,
             "minimumFontSize": session.settings.minimumFontSize,
             "readerFontSize": session.readerSettings.fontSize,
-            "readerLineHeight": session.readerSettings.lineHeightIndex,
+            "readerLineHeight": session.readerSettings.lineHeightPercent,
             "readerPaper": session.readerSettings.paper.rawValue,
-            "updatedAt": nowMs
+            "updatedAt": updatedAtMs
         ]
+    }
+
+    private func resolveLocalSettingsUpdatedAtMs(session: BrowserSession, nowMs: Int64) -> Int64 {
+        let baseUpdatedAt = session.settings.settingsUpdatedAt
+        let currentReaderDigest = computeReaderDigest(session.readerSettings)
+        if let storedDigest = defaults.string(forKey: lastReaderDigestKey),
+           storedDigest != currentReaderDigest {
+            return max(baseUpdatedAt, nowMs)
+        }
+        return baseUpdatedAt
+    }
+
+    private func recordSyncedReaderDigest(_ readerSettings: ReaderSettings) {
+        defaults.set(computeReaderDigest(readerSettings), forKey: lastReaderDigestKey)
+    }
+
+    private func computeReaderDigest(_ readerSettings: ReaderSettings) -> String {
+        let payload: [String: Any] = [
+            "readerFontSize": readerSettings.fontSize,
+            "readerLineHeight": readerSettings.lineHeightPercent,
+            "readerPaper": readerSettings.paper.rawValue
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else {
+            return ""
+        }
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", Int($0)) }.joined()
     }
 
     private func encodeArticlesMeta(_ articles: [SavedArticle], tombstones: [ArticleTombstone], nowMs: Int64) -> [String: Any] {
         [
             "articles": articles.filter { !$0.isFailed }.map { art -> [String: Any] in
-                [
+                var dict: [String: Any] = [
                     "id": art.id,
                     "sourceUrl": art.sourceUrl,
                     "canonicalUrl": art.canonicalUrl,
@@ -680,6 +980,10 @@ final class CloudSyncService {
                         ]
                     }
                 ]
+                if let sha = art.bundleSha256, !sha.isEmpty {
+                    dict["bundleSha256"] = sha
+                }
+                return dict
             },
             "tombstones": tombstones.map { tb -> [String: Any] in
                 var dict: [String: Any] = [
