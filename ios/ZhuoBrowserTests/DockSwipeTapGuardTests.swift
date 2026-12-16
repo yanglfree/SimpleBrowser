@@ -52,6 +52,6 @@ final class DockSwipeTapGuardTests: XCTestCase {
 
         let measured = controller.sizeThatFits(in: CGSize(width: 353, height: 1000))
         XCTAssertLessThanOrEqual(measured.width, 353.5)
-        XCTAssertEqual(measured.height, 300, accuracy: 2)
+        XCTAssertEqual(measured.height, 356, accuracy: 2)
     }
 }

@@ -28,8 +28,11 @@ struct FindBar: View {
                 session.findPrevious()
             } label: {
                 Image(systemName: "chevron.left")
+                    .foregroundStyle(DesignTokens.textPrimary)
                     .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(session.findTotal == 0)
             .opacity(session.findTotal == 0 ? 0.35 : 1)
             .accessibilityIdentifier("find-previous")
@@ -38,8 +41,11 @@ struct FindBar: View {
                 session.findNext()
             } label: {
                 Image(systemName: "chevron.right")
+                    .foregroundStyle(DesignTokens.textPrimary)
                     .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(session.findTotal == 0)
             .opacity(session.findTotal == 0 ? 0.35 : 1)
             .accessibilityIdentifier("find-next")
@@ -48,8 +54,11 @@ struct FindBar: View {
                 session.endFind()
             } label: {
                 Image(systemName: "xmark")
+                    .foregroundStyle(DesignTokens.textSecondary)
                     .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("find-dismiss")
         }
         .foregroundStyle(DesignTokens.textPrimary)

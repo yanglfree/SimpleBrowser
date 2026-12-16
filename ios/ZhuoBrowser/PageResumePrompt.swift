@@ -31,7 +31,7 @@ struct PageResumePrompt: View {
         .overlay {
             Capsule().stroke(DesignTokens.border, lineWidth: 1)
         }
-        .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
+        .shadow(color: DesignTokens.shadowSoft, radius: 8, y: 3)
         .accessibilityIdentifier("resume-page-prompt")
     }
 }

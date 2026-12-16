@@ -6,26 +6,26 @@ struct ProPaywallView: View {
     @State private var selection = ProPaywallSelection(products: [])
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            header
+            HarmonyRowDivider()
+
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
                     hero
-                    benefits
                     plans
                     purchaseArea
+                    benefits
+                    legalFooter
                 }
-                .padding(20)
-            }
-            .background(DesignTokens.pageBackground)
-            .navigationTitle("卓阅 Pro")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                        .accessibilityIdentifier("pro-close")
-                }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 32)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(DesignTokens.pageBackground.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .task {
             await session.pro.fetchProducts()
             selection.updateProducts(session.pro.products)
@@ -36,29 +36,90 @@ struct ProPaywallView: View {
         .accessibilityIdentifier("pro-paywall")
     }
 
-    private var hero: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "book.pages.fill")
-                .font(.system(size: 42, weight: .semibold))
-                .foregroundStyle(DesignTokens.accent)
-            Text(session.pro.isPro ? "Pro 已激活" : "把重要网页真正留在身边")
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(DesignTokens.textPrimary)
-                .multilineTextAlignment(.center)
-            Text(session.pro.isPro ? activeDetail : "离线文章、批注整理与可迁移导出，一次保存，长期可读。")
-                .font(.system(size: 14))
-                .foregroundStyle(DesignTokens.textSecondary)
-                .multilineTextAlignment(.center)
+    private var header: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(DesignTokens.surfacePanel)
+                    .frame(width: 42, height: 42)
+                    .overlay(
+                        Circle()
+                            .stroke(DesignTokens.accent, lineWidth: 1.5)
+                    )
+                Text("Pro")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DesignTokens.accent)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("会员中心")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(DesignTokens.textPrimary)
+                    .lineLimit(1)
+                Text("卓阅 Pro")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(DesignTokens.textSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.textSecondary)
+                    .frame(width: 34, height: 34)
+                    .background(
+                        DesignTokens.surfaceSubtle,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+            .accessibilityIdentifier("pro-close")
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
     }
 
-    private var benefits: some View {
-        VStack(spacing: 10) {
-            benefit(icon: "arrow.down.doc.fill", title: "离线保存", detail: "正文与页面资源保存在本机")
-            benefit(icon: "highlighter", title: "批注整理", detail: "标签、主题、笔记与高亮集中管理")
-            benefit(icon: "square.and.arrow.up", title: "开放导出", detail: "随时导出 Markdown 或 HTML")
+    @ViewBuilder
+    private var hero: some View {
+        if session.pro.isPro {
+            HarmonySectionCard(cornerRadius: 16, horizontalPadding: 16, verticalPadding: 16) {
+                HStack(spacing: 12) {
+                    Image(systemName: "crown.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(DesignTokens.accent)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            DesignTokens.surfaceSubtle,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Pro 已激活")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(DesignTokens.textPrimary)
+                        Text(activeDetail)
+                            .font(.system(size: 13))
+                            .foregroundStyle(DesignTokens.textSecondary)
+                    }
+                    Spacer()
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("把重要网页真正留在身边")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(DesignTokens.textPrimary)
+                Text("离线文章、批注整理与可迁移导出，一次保存，长期可读。")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(DesignTokens.textSecondary)
+                    .lineSpacing(3)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -67,66 +128,99 @@ struct ProPaywallView: View {
             HStack {
                 Text("选择方案")
                     .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(DesignTokens.textPrimary)
                 Spacer()
                 if session.pro.isLoadingProducts {
                     ProgressView()
+                        .tint(DesignTokens.accent)
                 }
             }
+
             ForEach(session.pro.products) { product in
+                let isSelected = selection.productID == product.id
                 Button {
                     selection.select(product.id, products: session.pro.products)
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: selection.productID == product.id ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selection.productID == product.id ? DesignTokens.accent : DesignTokens.textSecondary)
+                        ZStack {
+                            Circle()
+                                .fill(isSelected ? DesignTokens.accentFill : Color.clear)
+                                .frame(width: 22, height: 22)
+                                .overlay(
+                                    Circle()
+                                        .stroke(isSelected ? DesignTokens.accentFill : DesignTokens.border, lineWidth: 1.5)
+                                )
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(DesignTokens.accentForeground)
+                            }
+                        }
+
                         VStack(alignment: .leading, spacing: 3) {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Text(product.plan.title)
                                     .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.textPrimary)
                                 if product.plan == .yearly {
                                     Text("推荐")
                                         .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(DesignTokens.accentForeground)
                                         .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(DesignTokens.accent, in: Capsule())
+                                        .padding(.vertical, 2)
+                                        .background(DesignTokens.accentFill, in: Capsule())
                                 }
                             }
                             Text(product.plan.detail)
-                                .font(.system(size: 12))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(DesignTokens.textSecondary)
                         }
+
                         Spacer()
+
                         Text(product.displayPrice)
                             .font(.system(size: 17, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(DesignTokens.textPrimary)
                     }
-                    .foregroundStyle(DesignTokens.textPrimary)
-                    .padding(14)
-                    .background(DesignTokens.surfacePanel, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(16)
+                    .background(
+                        DesignTokens.surfacePanel,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
                     .overlay {
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(selection.productID == product.id ? DesignTokens.accent : DesignTokens.border, lineWidth: selection.productID == product.id ? 2 : 1)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(isSelected ? DesignTokens.accent : DesignTokens.border, lineWidth: isSelected ? 2 : 1)
                     }
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(session.pro.isPurchasing)
                 .accessibilityIdentifier("pro-plan-\(product.plan.rawValue)")
             }
+
             if session.pro.products.isEmpty && !session.pro.isLoadingProducts {
-                VStack(spacing: 8) {
-                    Text(session.pro.statusMessage ?? "App Store 商品暂不可用。")
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.textSecondary)
-                        .multilineTextAlignment(.center)
-                    Button("重新加载") {
-                        Task { await session.pro.fetchProducts() }
+                HarmonySectionCard(cornerRadius: 16, horizontalPadding: 18, verticalPadding: 18) {
+                    VStack(spacing: 10) {
+                        Text(session.pro.statusMessage ?? "App Store 商品暂不可用。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(DesignTokens.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                        Button {
+                            Task { await session.pro.fetchProducts() }
+                        } label: {
+                            Text("重新加载")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(DesignTokens.accent)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(session.pro.isPurchasing || session.pro.isLoadingProducts)
+                        .accessibilityIdentifier("pro-retry-products")
                     }
-                    .disabled(session.pro.isPurchasing || session.pro.isLoadingProducts)
-                    .accessibilityIdentifier("pro-retry-products")
                 }
-                .frame(maxWidth: .infinity)
-                .padding(18)
-                .background(DesignTokens.surfacePanel, in: RoundedRectangle(cornerRadius: 14))
             }
         }
     }
@@ -134,86 +228,154 @@ struct ProPaywallView: View {
     private var purchaseArea: some View {
         VStack(spacing: 12) {
             if !session.pro.isPro {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(DesignTokens.accent)
+                        .padding(.top, 1)
+                    Text(legalText)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(14)
+                .background(
+                    DesignTokens.surfacePanel,
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(DesignTokens.border, lineWidth: 1)
+                )
+
                 Toggle(isOn: acceptedTermsBinding) {
                     Text("我已阅读并同意会员方案、自动续订说明、用户协议与隐私政策")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(DesignTokens.textSecondary)
                 }
-                .tint(DesignTokens.accent)
+                .toggleStyle(.harmonyCheckbox(labelColor: DesignTokens.textSecondary))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(
+                    DesignTokens.surfacePanel,
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(DesignTokens.border, lineWidth: 1)
+                )
                 .accessibilityIdentifier("pro-terms-toggle")
 
-                Button {
+                HarmonyPrimaryButton(
+                    title: session.pro.isPurchasing ? "处理中…" : purchaseButtonTitle,
+                    isLoading: session.pro.isPurchasing,
+                    isDisabled: !selection.canPurchase || session.pro.isPurchasing,
+                    height: 48,
+                    cornerRadius: 24
+                ) {
                     guard let productID = selection.productID else { return }
                     Task {
                         if await session.pro.purchase(productID: productID) {
                             dismiss()
                         }
                     }
-                } label: {
-                    HStack {
-                        if session.pro.isPurchasing { ProgressView().tint(.white) }
-                        Text(session.pro.isPurchasing ? "处理中…" : purchaseButtonTitle)
-                            .font(.system(size: 16, weight: .bold))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(DesignTokens.accent)
-                .disabled(!selection.canPurchase || session.pro.isPurchasing)
                 .accessibilityIdentifier("pro-purchase")
             }
 
-            HStack(spacing: 18) {
-                Button("恢复购买") {
+            HStack(spacing: 20) {
+                Button {
                     Task { _ = await session.pro.restorePurchases() }
+                } label: {
+                    Text("恢复购买")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(DesignTokens.accent)
+                        .padding(.vertical, 4)
                 }
+                .buttonStyle(.plain)
                 .disabled(session.pro.isPurchasing)
                 .accessibilityIdentifier("pro-restore")
-                Button("管理订阅") {
+
+                Button {
                     Task { await session.pro.manageSubscriptions() }
+                } label: {
+                    Text("管理订阅")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(DesignTokens.accent)
+                        .padding(.vertical, 4)
                 }
+                .buttonStyle(.plain)
                 .disabled(session.pro.isPurchasing)
                 .accessibilityIdentifier("pro-manage-subscription")
             }
-            .font(.system(size: 13, weight: .medium))
 
             if let status = session.pro.statusMessage, !status.isEmpty {
                 Text(status)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(DesignTokens.textSecondary)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("pro-status")
             }
+        }
+    }
 
-            Text(legalText)
-                .font(.system(size: 11))
-                .foregroundStyle(DesignTokens.textSecondary)
-                .multilineTextAlignment(.center)
+    private var benefits: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Pro 权益")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(DesignTokens.textPrimary)
 
-            HStack(spacing: 14) {
+            benefit(icon: "arrow.down.doc.fill", title: "离线保存", detail: "正文与页面资源保存在本机，断网仍可阅读")
+            benefit(icon: "highlighter", title: "批注整理", detail: "标签、主题、笔记与高亮集中管理")
+            benefit(icon: "square.and.arrow.up", title: "开放导出", detail: "随时导出 Markdown 或 HTML，内容可自由迁移")
+        }
+    }
+
+    private var legalFooter: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 16) {
                 Link("用户协议", destination: AppInformation.termsURL)
                 Link("隐私政策", destination: AppInformation.privacyURL)
                 Link("联系支持", destination: AppInformation.supportURL)
             }
-            .font(.system(size: 12))
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(DesignTokens.textSecondary)
+            .tint(DesignTokens.textSecondary)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
     }
 
     private func benefit(icon: String, title: String, detail: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(DesignTokens.accent)
-                .frame(width: 28)
+                .frame(width: 36, height: 36)
+                .background(
+                    DesignTokens.surfaceSubtle,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .semibold))
-                Text(detail).font(.system(size: 12)).foregroundStyle(DesignTokens.textSecondary)
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.textPrimary)
+                Text(detail)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(DesignTokens.textSecondary)
             }
             Spacer()
         }
-        .foregroundStyle(DesignTokens.textPrimary)
-        .padding(12)
-        .background(DesignTokens.surfacePanel, in: RoundedRectangle(cornerRadius: 12))
+        .padding(14)
+        .background(
+            DesignTokens.surfacePanel,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
     }
 
     private var acceptedTermsBinding: Binding<Bool> {

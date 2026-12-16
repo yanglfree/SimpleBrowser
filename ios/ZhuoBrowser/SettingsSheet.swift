@@ -8,6 +8,16 @@ private struct BookmarkTransferMessage: Identifiable {
     let message: String
 }
 
+private struct SettingsCardRow: Identifiable {
+    let id: String
+    let view: AnyView
+
+    init<V: View>(id: String, @ViewBuilder content: () -> V) {
+        self.id = id
+        self.view = AnyView(content())
+    }
+}
+
 struct SettingsSheet: View {
     @EnvironmentObject private var session: BrowserSession
     @Environment(\.dismiss) private var dismiss
@@ -19,6 +29,7 @@ struct SettingsSheet: View {
     @State private var showsFeedback = false
     @State private var showsAbout = false
     @State private var showsAccount = false
+    @State private var showsQuickSiteManager = false
     @ObservedObject private var account = AccountService.shared
     @State private var selectedHomePhoto: PhotosPickerItem?
     @State private var customSearchTemplate = ""
@@ -36,478 +47,60 @@ struct SettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("账号与云同步") {
-                    if isRowVisible(.account, label: "账号与云同步") {
-                        Button {
-                            showsAccount = true
-                        } label: {
-                            HStack {
-                                Label(
-                                    account.isLoggedIn ? (account.currentUser?.displayName ?? "已登录账号") : "登录账号开启多端同步",
-                                    systemImage: "person.crop.circle.fill"
+            HarmonySheetScaffold(
+                title: "设置",
+                titleSize: 22,
+                showsBottomDivider: false,
+                closeAccessibilityIdentifier: "settings-done",
+                closeAccessibilityLabel: "完成",
+                onClose: { dismiss() }
+            ) {
+                VStack(spacing: 0) {
+                    HarmonySearchField(
+                        text: $searchQuery,
+                        placeholder: "搜索设置",
+                        identifier: "settings-search-input",
+                        height: 44,
+                        cornerRadius: 12
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+
+                    HarmonyRowDivider()
+
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            accountSection
+                            proSection
+                            appearanceSection
+                            searchSection
+                            gesturesSection
+                            blockingSection
+                            addressBarSection
+                            startPageSection
+                            tabsSection
+                            librarySection
+                            downloadsSection
+                            privacySection
+                            aboutSection
+
+                            if visibleSections.isEmpty {
+                                HarmonyEmptyState(
+                                    title: "没有匹配的设置",
+                                    systemImage: "magnifyingglass",
+                                    message: "试试搜索其他关键词，例如“外观”、“拦截”或“下载”。"
                                 )
-                                Spacer()
-                                Text(account.isLoggedIn ? "已连接" : "未登录")
-                                    .font(.caption)
-                                    .foregroundStyle(DesignTokens.textSecondary)
                             }
                         }
-                        .accessibilityIdentifier("settings-account")
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 32)
                     }
-                }
-                .settingsSearchVisible(isVisible(.account))
-
-                Section("卓阅 Pro") {
-                    if isRowVisible(.pro, label: "卓阅 Pro") {
-                        Button {
-                            session.showsSettings = false
-                            DispatchQueue.main.async {
-                                session.showsProPaywall = true
-                            }
-                        } label: {
-                            HStack {
-                                Label(session.pro.isPro ? "Pro 已激活" : "升级卓阅 Pro", systemImage: "crown.fill")
-                                Spacer()
-                                if session.pro.isPro {
-                                    Image(systemName: "checkmark.seal.fill")
-                                        .foregroundStyle(DesignTokens.accent)
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("settings-pro")
-                        Link("联系支持", destination: AppInformation.supportURL)
-                            .accessibilityIdentifier("settings-support")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.pro))
-
-                Section("外观") {
-                    if isRowVisible(.appearance, label: "应用外观") {
-                        Picker("应用外观", selection: appearanceBinding) {
-                            ForEach(AppearanceMode.allCases) { appearance in
-                                Text(appearance.label).tag(appearance)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-appearance")
-                    }
-                    if isRowVisible(.appearance, label: "网页外观") {
-                        Picker("网页外观", selection: webDarkModeBinding) {
-                            ForEach(WebDarkModePreference.allCases) { preference in
-                                Text(preference.label).tag(preference)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-web-appearance")
-                        if showsCurrentSiteDarkModeToggle {
-                            Toggle("当前网站不使用网页深色模式", isOn: currentSiteDarkModeExcludedBinding)
-                                .tint(DesignTokens.accent)
-                                .accessibilityIdentifier("settings-web-dark-mode-current-site")
-                        }
-                    }
-                    if isRowVisible(.appearance, label: "网页最小字号") {
-                        Picker("网页最小字号", selection: minimumFontSizeBinding) {
-                            ForEach([12, 14, 16, 18], id: \.self) { size in
-                                Text("\(size) pt").tag(size)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-minimum-font-size")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.appearance))
-
-                Section("搜索引擎") {
-                    if isRowVisible(.search, label: "搜索引擎") {
-                        ForEach(SearchEngine.allCases) { engine in
-                            Button {
-                                session.setSearchEngine(engine)
-                            } label: {
-                                HStack {
-                                    Text(engine.label)
-                                        .foregroundStyle(DesignTokens.textPrimary)
-                                    Spacer()
-                                    if session.settings.searchEngine == engine {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(DesignTokens.accent)
-                                    }
-                                }
-                            }
-                            .accessibilityIdentifier("search-engine-\(engine.rawValue)")
-                        }
-                    }
-                    if isRowVisible(.search, label: "自定义搜索模板") {
-                        TextField("https://example.com/search?q=%s", text: $customSearchTemplate)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .accessibilityIdentifier("settings-custom-search-template")
-                        Button("保存自定义搜索模板") {
-                            saveCustomSearchTemplate()
-                        }
-                        .accessibilityIdentifier("settings-save-search-template")
-                        if let searchTemplateError {
-                            Text(searchTemplateError)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        } else {
-                            Text("留空使用所选引擎；自定义地址必须包含 %s。g、b、ddg、bing 前缀仍可临时指定引擎。")
-                                .font(.caption)
-                                .foregroundStyle(DesignTokens.textSecondary)
-                        }
-                    }
-                }
-                .settingsSearchVisible(isVisible(.search))
-
-                Section("手势与工具栏") {
-                    if isRowVisible(.gestures, label: "启用手势") {
-                        Toggle("启用手势", isOn: gesturesEnabledBinding)
-                            .tint(DesignTokens.accent)
-                            .accessibilityIdentifier("settings-gestures-enabled")
-                    }
-                    if isRowVisible(.gestures, label: "上滑打开页面工具") {
-                        Toggle("上滑打开页面工具", isOn: gestureActionsBinding)
-                            .tint(DesignTokens.accent)
-                            .disabled(!session.settings.gesturesEnabled)
-                            .accessibilityIdentifier("settings-actions-gesture")
-                    }
-                    if isRowVisible(.gestures, label: "横滑切换标签页") {
-                        Toggle("横滑切换标签页", isOn: gestureTabSwitchBinding)
-                            .tint(DesignTokens.accent)
-                            .disabled(!session.settings.gesturesEnabled)
-                            .accessibilityIdentifier("settings-tab-switch-gesture")
-                    }
-                    if isRowVisible(.gestures, label: "长按打开内容拦截") {
-                        Toggle("长按打开内容拦截", isOn: gestureBlockingBinding)
-                            .tint(DesignTokens.accent)
-                            .disabled(!session.settings.gesturesEnabled)
-                            .accessibilityIdentifier("settings-blocking-gesture")
-                    }
-                    if isRowVisible(.gestures, label: "滚动时自动隐藏工具栏") {
-                        Toggle("滚动时自动隐藏工具栏", isOn: autoHideToolbarBinding)
-                            .tint(DesignTokens.accent)
-                            .accessibilityIdentifier("settings-auto-hide-toolbar")
-                    }
-                    if isRowVisible(.gestures, label: "恢复手势默认设置") {
-                        Button("恢复手势默认设置") {
-                            session.setGesturesEnabled(true)
-                            session.setGestureActionsEnabled(true)
-                            session.setGestureTabSwitchEnabled(true)
-                            session.setGestureBlockingEnabled(true)
-                            session.setAutoHideToolbarEnabled(true)
-                        }
-                        .accessibilityIdentifier("settings-reset-gestures")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.gestures))
-
-                Section("内容拦截") {
-                    if isRowVisible(.blocking, label: "拦截广告与跟踪器") {
-                        Toggle(isOn: blockAdsBinding) {
-                            Text("拦截广告与跟踪器")
-                        }
-                        .tint(DesignTokens.accent)
-                        .accessibilityIdentifier("settings-block-ads")
-                    }
-                    if isRowVisible(.blocking, label: "规则强度") {
-                        Picker("规则强度", selection: ruleStrengthBinding) {
-                            ForEach(RuleStrength.allCases) { strength in
-                                Text(strength.label).tag(strength)
-                            }
-                        }
-                        .disabled(!session.settings.blockAds)
-                        .accessibilityIdentifier("settings-rule-strength")
-                    }
-                    if isRowVisible(.blocking, label: "更新拦截规则") {
-                        Button {
-                            session.updateRemoteRules()
-                        } label: {
-                            HStack {
-                                Text("更新拦截规则")
-                                Spacer()
-                                if session.isRulesUpdating {
-                                    ProgressView()
-                                }
-                            }
-                        }
-                        .disabled(session.isRulesUpdating)
-                        .accessibilityIdentifier("settings-reload-rules")
-                        if session.settings.rulesLastUpdatedAt > 0 {
-                            Text("上次加载：\(Self.ruleDateFormatter.string(from: Date(timeIntervalSince1970: session.settings.rulesLastUpdatedAt)))")
-                                .font(.caption)
-                                .foregroundStyle(DesignTokens.textSecondary)
-                        }
-                    }
-                    if isRowVisible(.blocking, label: "网站权限与允许列表") {
-                        if !session.sitePermissions.isEmpty {
-                            ForEach(session.sitePermissions) { entry in
-                                sitePermissionRow(entry)
-                                    .accessibilityIdentifier("site-permission-\(entry.origin)")
-                            }
-                            .onDelete { offsets in
-                                let origins = offsets.compactMap {
-                                    session.sitePermissions.indices.contains($0) ? session.sitePermissions[$0].origin : nil
-                                }
-                                origins.forEach { session.removeSitePermission($0) }
-                            }
-                        }
-                        if !session.allowedHosts.isEmpty {
-                            ForEach(session.allowedHosts, id: \.self) { host in
-                                HStack {
-                                    Text(host)
-                                        .foregroundStyle(DesignTokens.textPrimary)
-                                    Spacer()
-                                    Button("恢复拦截") {
-                                        session.removeAllowedHost(host)
-                                    }
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(DesignTokens.accent)
-                                }
-                                .accessibilityIdentifier("allowed-host-\(host)")
-                            }
-                        }
-                    }
-                }
-                .settingsSearchVisible(isVisible(.blocking))
-
-                Section("地址栏") {
-                    if isRowVisible(.addressBar, label: "显示搜索建议") {
-                        Toggle(isOn: searchSuggestionsBinding) {
-                            Text("显示搜索建议")
-                        }
-                        .tint(DesignTokens.accent)
-                        .accessibilityIdentifier("settings-search-suggestions")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.addressBar))
-
-                Section("起始页") {
-                    if isRowVisible(.startPage, label: "显示快捷站点") {
-                        Toggle("显示快捷站点", isOn: quickSitesEnabledBinding)
-                            .tint(DesignTokens.accent)
-                            .accessibilityIdentifier("settings-quick-sites")
-                        Stepper(value: quickSiteLimitBinding, in: 4...8) {
-                            Text("显示数量：\(session.settings.quickSiteLimit)")
-                        }
-                        .disabled(!session.settings.quickSitesEnabled)
-                        .accessibilityIdentifier("settings-quick-site-limit")
-                        NavigationLink("管理快捷站点") {
-                            QuickSiteManagerView()
-                                .environmentObject(session)
-                        }
-                        .accessibilityIdentifier("settings-manage-quick-sites")
-                    }
-                    if isRowVisible(.startPage, label: "显示首页背景") {
-                        Toggle("显示首页背景", isOn: homeBackgroundEnabledBinding)
-                            .tint(DesignTokens.accent)
-                            .accessibilityIdentifier("settings-home-background-enabled")
-                    }
-                    if isRowVisible(.startPage, label: "首页背景") {
-                        let isCustomHomeBackground = session.settings.homeBackgroundStyle == .custom
-                        Picker("首页背景", selection: homeBackgroundBinding) {
-                            ForEach(HomeBackgroundStyle.selectableCases) { style in
-                                Text(style.label).tag(style)
-                            }
-                        }
-                        .disabled(!session.settings.homeBackgroundEnabled)
-                        .accessibilityIdentifier("settings-home-background")
-                        if session.settings.homeBackgroundEnabled && session.settings.homeBackgroundStyle.isBuiltIn {
-                            Picker("竖屏图片", selection: homePortraitPresetBinding) {
-                                ForEach(HomePortraitBackgroundPreset.allCases) { preset in
-                                    Text(preset.label).tag(preset)
-                                }
-                            }
-                            .accessibilityIdentifier("settings-home-portrait-preset")
-                            Picker("横屏图片", selection: homeLandscapePresetBinding) {
-                                ForEach(HomeLandscapeBackgroundPreset.allCases) { preset in
-                                    Text(preset.label).tag(preset)
-                                }
-                            }
-                            .accessibilityIdentifier("settings-home-landscape-preset")
-                        }
-                        PhotosPicker(selection: $selectedHomePhoto, matching: .images) {
-                            Label(
-                                isCustomHomeBackground ? "更换自定义照片" : "选择自定义照片",
-                                systemImage: "photo"
-                            )
-                        }
-                        .accessibilityIdentifier("settings-home-background-photo")
-                        if session.settings.homeBackgroundStyle == .daily && session.isHomeBackgroundLoading {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("正在更新每日美图…")
-                                    .foregroundStyle(DesignTokens.textSecondary)
-                            }
-                            .accessibilityIdentifier("settings-home-background-loading")
-                        } else if isCustomHomeBackground && session.homeBackgroundImage == nil {
-                            Text("请选择一张照片；图片会保存到应用私有目录。")
-                                .font(.caption)
-                                .foregroundStyle(DesignTokens.textSecondary)
-                        }
-                    }
-                }
-                .settingsSearchVisible(isVisible(.startPage))
-
-                Section("标签页") {
-                    if isRowVisible(.tabs, label: "自动归档") {
-                        Picker("自动归档", selection: tabExpiryBinding) {
-                            ForEach(TabExpiry.allCases) { expiry in
-                                Text(expiry.label).tag(expiry)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-tab-expiry")
-                    }
-                    if isRowVisible(.tabs, label: "活动网页数量") {
-                        Picker("活动网页数量", selection: liveWebViewLimitBinding) {
-                            ForEach([1, 2, 4, 6], id: \.self) { value in
-                                Text("\(value) 个").tag(value)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-live-webview-limit")
-                    }
-                    if isRowVisible(.tabs, label: "标签页提醒") {
-                        Picker("标签页提醒", selection: tabSoftLimitBinding) {
-                            ForEach([8, 12, 20, 40], id: \.self) { value in
-                                Text("\(value) 个").tag(value)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-tab-soft-limit")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.tabs))
-
-                Section("书签与历史") {
-                    if isRowVisible(.library, label: "书签与历史") {
-                        Button("书签与历史") {
-                            session.showsSettings = false
-                            DispatchQueue.main.async {
-                                session.openLibrary(.bookmarks)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-library")
-                    }
-                    if isRowVisible(.library, label: "历史保留时长") {
-                        Picker("历史保留时长", selection: historyRetentionBinding) {
-                            ForEach(HistoryRetention.allCases) { retention in
-                                Text(retention.label).tag(retention)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-history-retention")
-                    }
-                    if isRowVisible(.library, label: "导入导出 HTML 书签") {
-                        Button("导入 HTML 书签") {
-                            isImportingBookmarks = true
-                        }
-                        .accessibilityIdentifier("settings-import-bookmarks")
-                        Button("导出 HTML 书签") {
-                            exportDocument = BookmarkHTMLDocument(html: session.bookmarkExportHTML())
-                            isExportingBookmarks = true
-                        }
-                        .accessibilityIdentifier("settings-export-bookmarks")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.library))
-
-                Section("下载") {
-                    if isRowVisible(.downloads, label: "下载内容") {
-                        Button("下载内容") {
-                            session.showsSettings = false
-                            DispatchQueue.main.async {
-                                session.showsDownloads = true
-                            }
-                        }
-                        .accessibilityIdentifier("settings-downloads")
-                    }
-                    if isRowVisible(.downloads, label: "同时下载") {
-                        Stepper(value: downloadConcurrencyBinding, in: 1...4) {
-                            Text("同时下载：\(min(4, max(1, session.settings.downloadConcurrency))) 个")
-                        }
-                        .accessibilityIdentifier("settings-download-concurrency")
-                    }
-                    if isRowVisible(.downloads, label: "大文件提醒") {
-                        Picker("大文件提醒", selection: largeDownloadThresholdBinding) {
-                            ForEach([50, 100, 500, 1000], id: \.self) { value in
-                                Text("\(value) MB").tag(value)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-large-download-threshold")
-                    }
-                    if isRowVisible(.downloads, label: "仅 Wi-Fi 下载") {
-                        Toggle("仅 Wi-Fi 下载", isOn: wifiOnlyDownloadsBinding)
-                            .tint(DesignTokens.accent)
-                            .accessibilityIdentifier("settings-wifi-only-downloads")
-                    }
-                    if isRowVisible(.downloads, label: "下载完成提醒") {
-                        Toggle("下载完成提醒", isOn: downloadNotificationsBinding)
-                            .tint(DesignTokens.accent)
-                            .accessibilityIdentifier("settings-download-notifications")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.downloads))
-
-                Section("隐私") {
-                    if isRowVisible(.privacy, label: "关闭标签时清除 Cookie") {
-                        Toggle("关闭标签时清除 Cookie", isOn: clearCookiesOnTabCloseBinding)
-                            .tint(DesignTokens.accent)
-                            .accessibilityIdentifier("settings-clear-cookies-on-close")
-                    }
-                    if isRowVisible(.privacy, label: "本机性能与使用统计") {
-                        Toggle("本机性能与使用统计", isOn: telemetryBinding)
-                            .tint(DesignTokens.accent)
-                            .accessibilityIdentifier("settings-telemetry")
-                        Text("默认关闭。开启后向 Apple Unified Logging 写入诊断，并将匿名统计事件同步至 ShuYiShu（https://trending.youdroid.top），包含启动、页面耗时、内存告警和操作名称；不记录网址、标题、查询或文章内容，无痕标签始终不记录或上传。")
-                            .font(.caption)
-                            .foregroundStyle(DesignTokens.textSecondary)
-                    }
-                    if isRowVisible(.privacy, label: "清除浏览数据") {
-                        Button("清除浏览数据", role: .destructive) {
-                            showsClearBrowsingData = true
-                        }
-                        .accessibilityIdentifier("settings-clear-data")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.privacy))
-
-                Section("关于") {
-                    if isRowVisible(.about, label: "关于卓阅") {
-                        Button {
-                            showsAbout = true
-                        } label: {
-                            HStack {
-                                Text("关于卓阅")
-                                Spacer()
-                                Text(AppInformation.versionLabel())
-                                    .foregroundStyle(DesignTokens.textSecondary)
-                            }
-                        }
-                        .accessibilityIdentifier("settings-about")
-                    }
-                    if isRowVisible(.about, label: "意见反馈") {
-                        Button("意见反馈") {
-                            showsFeedback = true
-                        }
-                        .accessibilityIdentifier("settings-feedback")
-                    }
-                }
-                .settingsSearchVisible(isVisible(.about))
-
-                if visibleSections.isEmpty {
-                    ContentUnavailableView.search(text: searchQuery)
-                        .listRowBackground(Color.clear)
+                    .scrollDismissesKeyboard(.interactively)
                 }
             }
-            .searchable(
-                text: $searchQuery,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "搜索设置"
-            )
-            .scrollContentBackground(.hidden)
-            .background(DesignTokens.pageBackground)
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
-                        .accessibilityIdentifier("settings-done")
-                }
+            .navigationDestination(isPresented: $showsQuickSiteManager) {
+                QuickSiteManagerView()
+                    .environmentObject(session)
             }
         }
         .fileImporter(
@@ -561,6 +154,792 @@ struct SettingsSheet: View {
             customSearchTemplate = session.settings.customSearchTemplate
         }
         .accessibilityIdentifier("settings-sheet")
+    }
+
+    // MARK: - Sections
+
+    @ViewBuilder
+    private var accountSection: some View {
+        if isVisible(.account) {
+            let rows = buildRows { items in
+                if isRowVisible(.account, label: "账号与云同步") {
+                    items.append(SettingsCardRow(id: "account") {
+                        HarmonyDisclosureRow(
+                            title: account.isLoggedIn ? (account.currentUser?.displayName ?? "已登录账号") : "登录账号开启多端同步",
+                            value: account.isLoggedIn ? "已连接" : "未登录",
+                            systemImage: "person.crop.circle.fill"
+                        ) {
+                            showsAccount = true
+                        }
+                        .accessibilityIdentifier("settings-account")
+                    })
+                }
+            }
+            sectionCard(title: "账号与云同步", topPadding: 16, rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var proSection: some View {
+        if isVisible(.pro) {
+            let rows = buildRows { items in
+                if isRowVisible(.pro, label: "卓阅 Pro") {
+                    items.append(SettingsCardRow(id: "pro") {
+                        Button {
+                            session.showsSettings = false
+                            DispatchQueue.main.async {
+                                session.showsProPaywall = true
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "crown.fill")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(DesignTokens.accent)
+                                Text(session.pro.isPro ? "Pro 已激活" : "升级卓阅 Pro")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(DesignTokens.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                if session.pro.isPro {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .foregroundStyle(DesignTokens.accent)
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.textSecondary)
+                                }
+                            }
+                            .frame(minHeight: 56)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-pro")
+                    })
+
+                    items.append(SettingsCardRow(id: "support") {
+                        Link(destination: AppInformation.supportURL) {
+                            HStack(spacing: 12) {
+                                Text("联系支持")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(DesignTokens.textPrimary)
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.textSecondary)
+                            }
+                            .frame(minHeight: 56)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-support")
+                    })
+                }
+            }
+            sectionCard(title: "卓阅 Pro", rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var appearanceSection: some View {
+        if isVisible(.appearance) {
+            let rows = buildRows { items in
+                if isRowVisible(.appearance, label: "应用外观") {
+                    items.append(SettingsCardRow(id: "appearance") {
+                        HarmonyMenuRow(title: "应用外观", value: session.settings.appearance.label) {
+                            ForEach(AppearanceMode.allCases) { appearance in
+                                Button {
+                                    appearanceBinding.wrappedValue = appearance
+                                } label: {
+                                    menuOptionLabel(appearance.label, selected: session.settings.appearance == appearance)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-appearance")
+                    })
+                }
+
+                if isRowVisible(.appearance, label: "网页外观") {
+                    items.append(SettingsCardRow(id: "web-appearance") {
+                        HarmonyMenuRow(title: "网页外观", value: session.settings.webDarkMode.label) {
+                            ForEach(WebDarkModePreference.allCases) { preference in
+                                Button {
+                                    webDarkModeBinding.wrappedValue = preference
+                                } label: {
+                                    menuOptionLabel(preference.label, selected: session.settings.webDarkMode == preference)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-web-appearance")
+                    })
+
+                    if showsCurrentSiteDarkModeToggle {
+                        items.append(SettingsCardRow(id: "web-dark-mode-current-site") {
+                            Toggle("当前网站不使用网页深色模式", isOn: currentSiteDarkModeExcludedBinding)
+                                .toggleStyle(.harmony)
+                                .accessibilityIdentifier("settings-web-dark-mode-current-site")
+                        })
+                    }
+                }
+
+                if isRowVisible(.appearance, label: "网页最小字号") {
+                    items.append(SettingsCardRow(id: "minimum-font-size") {
+                        HarmonyMenuRow(title: "网页最小字号", value: "\(session.settings.minimumFontSize) pt") {
+                            ForEach([12, 14, 16, 18], id: \.self) { size in
+                                Button {
+                                    minimumFontSizeBinding.wrappedValue = size
+                                } label: {
+                                    menuOptionLabel("\(size) pt", selected: session.settings.minimumFontSize == size)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-minimum-font-size")
+                    })
+                }
+            }
+            sectionCard(title: "外观", rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var searchSection: some View {
+        if isVisible(.search) {
+            let showTemplate = isRowVisible(.search, label: "自定义搜索模板")
+            let rows = buildRows { items in
+                if isRowVisible(.search, label: "搜索引擎") {
+                    for engine in SearchEngine.allCases {
+                        items.append(SettingsCardRow(id: "engine-\(engine.rawValue)") {
+                            Button {
+                                session.setSearchEngine(engine)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(engine.label)
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(DesignTokens.textPrimary)
+                                    Spacer()
+                                    if session.settings.searchEngine == engine {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(DesignTokens.accent)
+                                    }
+                                }
+                                .frame(minHeight: 52)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("search-engine-\(engine.rawValue)")
+                        })
+                    }
+                }
+
+                if showTemplate {
+                    items.append(SettingsCardRow(id: "custom-search-template") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            TextField("https://example.com/search?q=%s", text: $customSearchTemplate)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                                .harmonyInputField()
+                                .accessibilityIdentifier("settings-custom-search-template")
+
+                            HarmonySecondaryButton(
+                                title: "保存自定义搜索模板",
+                                role: .standard,
+                                height: 42,
+                                cornerRadius: 12
+                            ) {
+                                saveCustomSearchTemplate()
+                            }
+                            .accessibilityIdentifier("settings-save-search-template")
+                        }
+                        .padding(.vertical, 12)
+                    })
+                }
+            }
+            sectionCard(
+                title: "搜索引擎",
+                rows: rows,
+                footer: showTemplate
+                    ? (searchTemplateError ?? "留空使用所选引擎；自定义地址必须包含 %s。g、b、ddg、bing 前缀仍可临时指定引擎。")
+                    : nil,
+                footerColor: searchTemplateError != nil ? DesignTokens.danger : DesignTokens.textSecondary
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var gesturesSection: some View {
+        if isVisible(.gestures) {
+            let rows = buildRows { items in
+                if isRowVisible(.gestures, label: "启用手势") {
+                    items.append(SettingsCardRow(id: "gestures-enabled") {
+                        Toggle("启用手势", isOn: gesturesEnabledBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-gestures-enabled")
+                    })
+                }
+                if isRowVisible(.gestures, label: "上滑打开页面工具") {
+                    items.append(SettingsCardRow(id: "actions-gesture") {
+                        Toggle("上滑打开页面工具", isOn: gestureActionsBinding)
+                            .toggleStyle(.harmony)
+                            .disabled(!session.settings.gesturesEnabled)
+                            .accessibilityIdentifier("settings-actions-gesture")
+                    })
+                }
+                if isRowVisible(.gestures, label: "横滑切换标签页") {
+                    items.append(SettingsCardRow(id: "tab-switch-gesture") {
+                        Toggle("横滑切换标签页", isOn: gestureTabSwitchBinding)
+                            .toggleStyle(.harmony)
+                            .disabled(!session.settings.gesturesEnabled)
+                            .accessibilityIdentifier("settings-tab-switch-gesture")
+                    })
+                }
+                if isRowVisible(.gestures, label: "长按打开内容拦截") {
+                    items.append(SettingsCardRow(id: "blocking-gesture") {
+                        Toggle("长按打开内容拦截", isOn: gestureBlockingBinding)
+                            .toggleStyle(.harmony)
+                            .disabled(!session.settings.gesturesEnabled)
+                            .accessibilityIdentifier("settings-blocking-gesture")
+                    })
+                }
+                if isRowVisible(.gestures, label: "滚动时自动隐藏工具栏") {
+                    items.append(SettingsCardRow(id: "auto-hide-toolbar") {
+                        Toggle("滚动时自动隐藏工具栏", isOn: autoHideToolbarBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-auto-hide-toolbar")
+                    })
+                }
+                if isRowVisible(.gestures, label: "恢复手势默认设置") {
+                    items.append(SettingsCardRow(id: "reset-gestures") {
+                        HarmonyDisclosureRow(
+                            title: "恢复手势默认设置",
+                            titleColor: DesignTokens.accent,
+                            showsChevron: false
+                        ) {
+                            session.setGesturesEnabled(true)
+                            session.setGestureActionsEnabled(true)
+                            session.setGestureTabSwitchEnabled(true)
+                            session.setGestureBlockingEnabled(true)
+                            session.setAutoHideToolbarEnabled(true)
+                        }
+                        .accessibilityIdentifier("settings-reset-gestures")
+                    })
+                }
+            }
+            sectionCard(title: "手势与工具栏", rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var blockingSection: some View {
+        if isVisible(.blocking) {
+            let showReload = isRowVisible(.blocking, label: "更新拦截规则")
+            let rows = buildRows { items in
+                if isRowVisible(.blocking, label: "拦截广告与跟踪器") {
+                    items.append(SettingsCardRow(id: "block-ads") {
+                        Toggle("拦截广告与跟踪器", isOn: blockAdsBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-block-ads")
+                    })
+                }
+                if isRowVisible(.blocking, label: "规则强度") {
+                    items.append(SettingsCardRow(id: "rule-strength") {
+                        HarmonyMenuRow(title: "规则强度", value: session.settings.ruleStrength.label) {
+                            ForEach(RuleStrength.allCases) { strength in
+                                Button {
+                                    ruleStrengthBinding.wrappedValue = strength
+                                } label: {
+                                    menuOptionLabel(strength.label, selected: session.settings.ruleStrength == strength)
+                                }
+                            }
+                        }
+                        .disabled(!session.settings.blockAds)
+                        .opacity(session.settings.blockAds ? 1 : 0.45)
+                        .accessibilityIdentifier("settings-rule-strength")
+                    })
+                }
+                if showReload {
+                    items.append(SettingsCardRow(id: "reload-rules") {
+                        Button {
+                            session.updateRemoteRules()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text("更新拦截规则")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(DesignTokens.textPrimary)
+                                Spacer()
+                                if session.isRulesUpdating {
+                                    ProgressView()
+                                        .tint(DesignTokens.accent)
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.textSecondary)
+                                }
+                            }
+                            .frame(minHeight: 56)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(session.isRulesUpdating)
+                        .accessibilityIdentifier("settings-reload-rules")
+                    })
+                }
+                if isRowVisible(.blocking, label: "网站权限与允许列表") {
+                    for entry in session.sitePermissions {
+                        items.append(SettingsCardRow(id: "perm-\(entry.origin)") {
+                            sitePermissionRow(entry)
+                                .accessibilityIdentifier("site-permission-\(entry.origin)")
+                        })
+                    }
+                    for host in session.allowedHosts {
+                        items.append(SettingsCardRow(id: "allowed-\(host)") {
+                            HStack(spacing: 12) {
+                                Text(host)
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(DesignTokens.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button {
+                                    session.removeAllowedHost(host)
+                                } label: {
+                                    Text("恢复拦截")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(DesignTokens.accent)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(DesignTokens.surfaceSubtle, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .frame(minHeight: 52)
+                            .accessibilityIdentifier("allowed-host-\(host)")
+                        })
+                    }
+                }
+            }
+            let footer: String? = (showReload && session.settings.rulesLastUpdatedAt > 0)
+                ? "上次加载：\(Self.ruleDateFormatter.string(from: Date(timeIntervalSince1970: session.settings.rulesLastUpdatedAt)))"
+                : nil
+            sectionCard(title: "内容拦截", rows: rows, footer: footer)
+        }
+    }
+
+    @ViewBuilder
+    private var addressBarSection: some View {
+        if isVisible(.addressBar) {
+            let rows = buildRows { items in
+                if isRowVisible(.addressBar, label: "显示搜索建议") {
+                    items.append(SettingsCardRow(id: "search-suggestions") {
+                        Toggle("显示搜索建议", isOn: searchSuggestionsBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-search-suggestions")
+                    })
+                }
+            }
+            sectionCard(title: "地址栏", rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var startPageSection: some View {
+        if isVisible(.startPage) {
+            let showBackgroundSection = isRowVisible(.startPage, label: "首页背景")
+            let isCustomHomeBackground = session.settings.homeBackgroundStyle == .custom
+            let rows = buildRows { items in
+                if isRowVisible(.startPage, label: "显示快捷站点") {
+                    items.append(SettingsCardRow(id: "quick-sites") {
+                        Toggle("显示快捷站点", isOn: quickSitesEnabledBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-quick-sites")
+                    })
+                    items.append(SettingsCardRow(id: "quick-site-limit") {
+                        HarmonyCountStepperRow(
+                            title: "显示数量",
+                            value: quickSiteLimitBinding,
+                            range: 4...8,
+                            step: 1,
+                            style: .plusMinus
+                        )
+                        .disabled(!session.settings.quickSitesEnabled)
+                        .opacity(session.settings.quickSitesEnabled ? 1 : 0.45)
+                        .accessibilityIdentifier("settings-quick-site-limit")
+                    })
+                    items.append(SettingsCardRow(id: "manage-quick-sites") {
+                        HarmonyDisclosureRow(title: "管理快捷站点") {
+                            showsQuickSiteManager = true
+                        }
+                        .accessibilityIdentifier("settings-manage-quick-sites")
+                    })
+                }
+
+                if isRowVisible(.startPage, label: "显示首页背景") {
+                    items.append(SettingsCardRow(id: "home-background-enabled") {
+                        Toggle("显示首页背景", isOn: homeBackgroundEnabledBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-home-background-enabled")
+                    })
+                }
+
+                if showBackgroundSection {
+                    items.append(SettingsCardRow(id: "home-background") {
+                        HarmonyMenuRow(title: "首页背景", value: session.settings.homeBackgroundStyle.label) {
+                            ForEach(HomeBackgroundStyle.selectableCases) { style in
+                                Button {
+                                    homeBackgroundBinding.wrappedValue = style
+                                } label: {
+                                    menuOptionLabel(style.label, selected: session.settings.homeBackgroundStyle == style)
+                                }
+                            }
+                        }
+                        .disabled(!session.settings.homeBackgroundEnabled)
+                        .opacity(session.settings.homeBackgroundEnabled ? 1 : 0.45)
+                        .accessibilityIdentifier("settings-home-background")
+                    })
+
+                    if session.settings.homeBackgroundEnabled && session.settings.homeBackgroundStyle.isBuiltIn {
+                        items.append(SettingsCardRow(id: "home-portrait-preset") {
+                            HarmonyMenuRow(title: "竖屏图片", value: session.settings.homePortraitPreset.label) {
+                                ForEach(HomePortraitBackgroundPreset.allCases) { preset in
+                                    Button {
+                                        homePortraitPresetBinding.wrappedValue = preset
+                                    } label: {
+                                        menuOptionLabel(preset.label, selected: session.settings.homePortraitPreset == preset)
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("settings-home-portrait-preset")
+                        })
+
+                        items.append(SettingsCardRow(id: "home-landscape-preset") {
+                            HarmonyMenuRow(title: "横屏图片", value: session.settings.homeLandscapePreset.label) {
+                                ForEach(HomeLandscapeBackgroundPreset.allCases) { preset in
+                                    Button {
+                                        homeLandscapePresetBinding.wrappedValue = preset
+                                    } label: {
+                                        menuOptionLabel(preset.label, selected: session.settings.homeLandscapePreset == preset)
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("settings-home-landscape-preset")
+                        })
+                    }
+
+                    items.append(SettingsCardRow(id: "home-background-photo") {
+                        PhotosPicker(selection: $selectedHomePhoto, matching: .images) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "photo")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(DesignTokens.textPrimary)
+                                Text(isCustomHomeBackground ? "更换自定义照片" : "选择自定义照片")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(DesignTokens.textPrimary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.textSecondary)
+                            }
+                            .frame(minHeight: 56)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-home-background-photo")
+                    })
+
+                    if session.settings.homeBackgroundStyle == .daily && session.isHomeBackgroundLoading {
+                        items.append(SettingsCardRow(id: "home-background-loading") {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                    .tint(DesignTokens.accent)
+                                Text("正在更新每日美图…")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(DesignTokens.textSecondary)
+                                Spacer()
+                            }
+                            .frame(minHeight: 48)
+                            .accessibilityIdentifier("settings-home-background-loading")
+                        })
+                    }
+                }
+            }
+            let footer: String? = (showBackgroundSection && isCustomHomeBackground && session.homeBackgroundImage == nil)
+                ? "请选择一张照片；图片会保存到应用私有目录。"
+                : nil
+            sectionCard(title: "起始页", rows: rows, footer: footer)
+        }
+    }
+
+    @ViewBuilder
+    private var tabsSection: some View {
+        if isVisible(.tabs) {
+            let rows = buildRows { items in
+                if isRowVisible(.tabs, label: "自动归档") {
+                    items.append(SettingsCardRow(id: "tab-expiry") {
+                        HarmonyMenuRow(title: "自动归档", value: session.settings.tabExpiry.label) {
+                            ForEach(TabExpiry.allCases) { expiry in
+                                Button {
+                                    tabExpiryBinding.wrappedValue = expiry
+                                } label: {
+                                    menuOptionLabel(expiry.label, selected: session.settings.tabExpiry == expiry)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-tab-expiry")
+                    })
+                }
+                if isRowVisible(.tabs, label: "活动网页数量") {
+                    items.append(SettingsCardRow(id: "live-webview-limit") {
+                        HarmonyMenuRow(title: "活动网页数量", value: "\(session.settings.liveWebViewLimit) 个") {
+                            ForEach([1, 2, 4, 6], id: \.self) { value in
+                                Button {
+                                    liveWebViewLimitBinding.wrappedValue = value
+                                } label: {
+                                    menuOptionLabel("\(value) 个", selected: session.settings.liveWebViewLimit == value)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-live-webview-limit")
+                    })
+                }
+                if isRowVisible(.tabs, label: "标签页提醒") {
+                    items.append(SettingsCardRow(id: "tab-soft-limit") {
+                        HarmonyMenuRow(title: "标签页提醒", value: "\(session.settings.tabSoftLimit) 个") {
+                            ForEach([8, 12, 20, 40], id: \.self) { value in
+                                Button {
+                                    tabSoftLimitBinding.wrappedValue = value
+                                } label: {
+                                    menuOptionLabel("\(value) 个", selected: session.settings.tabSoftLimit == value)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-tab-soft-limit")
+                    })
+                }
+            }
+            sectionCard(title: "标签页", rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var librarySection: some View {
+        if isVisible(.library) {
+            let rows = buildRows { items in
+                if isRowVisible(.library, label: "书签与历史") {
+                    items.append(SettingsCardRow(id: "library") {
+                        HarmonyDisclosureRow(title: "书签与历史") {
+                            session.showsSettings = false
+                            DispatchQueue.main.async {
+                                session.openLibrary(.bookmarks)
+                            }
+                        }
+                        .accessibilityIdentifier("settings-library")
+                    })
+                }
+                if isRowVisible(.library, label: "历史保留时长") {
+                    items.append(SettingsCardRow(id: "history-retention") {
+                        HarmonyMenuRow(title: "历史保留时长", value: session.settings.historyRetention.label) {
+                            ForEach(HistoryRetention.allCases) { retention in
+                                Button {
+                                    historyRetentionBinding.wrappedValue = retention
+                                } label: {
+                                    menuOptionLabel(retention.label, selected: session.settings.historyRetention == retention)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-history-retention")
+                    })
+                }
+                if isRowVisible(.library, label: "导入导出 HTML 书签") {
+                    items.append(SettingsCardRow(id: "import-bookmarks") {
+                        HarmonyDisclosureRow(title: "导入 HTML 书签") {
+                            isImportingBookmarks = true
+                        }
+                        .accessibilityIdentifier("settings-import-bookmarks")
+                    })
+                    items.append(SettingsCardRow(id: "export-bookmarks") {
+                        HarmonyDisclosureRow(title: "导出 HTML 书签") {
+                            exportDocument = BookmarkHTMLDocument(html: session.bookmarkExportHTML())
+                            isExportingBookmarks = true
+                        }
+                        .accessibilityIdentifier("settings-export-bookmarks")
+                    })
+                }
+            }
+            sectionCard(title: "书签与历史", rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var downloadsSection: some View {
+        if isVisible(.downloads) {
+            let rows = buildRows { items in
+                if isRowVisible(.downloads, label: "下载内容") {
+                    items.append(SettingsCardRow(id: "downloads") {
+                        HarmonyDisclosureRow(title: "下载内容") {
+                            session.showsSettings = false
+                            DispatchQueue.main.async {
+                                session.showsDownloads = true
+                            }
+                        }
+                        .accessibilityIdentifier("settings-downloads")
+                    })
+                }
+                if isRowVisible(.downloads, label: "同时下载") {
+                    items.append(SettingsCardRow(id: "download-concurrency") {
+                        HarmonyCountStepperRow(
+                            title: "同时下载",
+                            value: downloadConcurrencyBinding,
+                            range: 1...4,
+                            step: 1,
+                            unit: " 个",
+                            style: .plusMinus
+                        )
+                        .accessibilityIdentifier("settings-download-concurrency")
+                    })
+                }
+                if isRowVisible(.downloads, label: "大文件提醒") {
+                    items.append(SettingsCardRow(id: "large-download-threshold") {
+                        HarmonyMenuRow(title: "大文件提醒", value: "\(largeDownloadThresholdBinding.wrappedValue) MB") {
+                            ForEach([50, 100, 500, 1000], id: \.self) { value in
+                                Button {
+                                    largeDownloadThresholdBinding.wrappedValue = value
+                                } label: {
+                                    menuOptionLabel("\(value) MB", selected: largeDownloadThresholdBinding.wrappedValue == value)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("settings-large-download-threshold")
+                    })
+                }
+                if isRowVisible(.downloads, label: "仅 Wi-Fi 下载") {
+                    items.append(SettingsCardRow(id: "wifi-only-downloads") {
+                        Toggle("仅 Wi-Fi 下载", isOn: wifiOnlyDownloadsBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-wifi-only-downloads")
+                    })
+                }
+                if isRowVisible(.downloads, label: "下载完成提醒") {
+                    items.append(SettingsCardRow(id: "download-notifications") {
+                        Toggle("下载完成提醒", isOn: downloadNotificationsBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-download-notifications")
+                    })
+                }
+            }
+            sectionCard(title: "下载", rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private var privacySection: some View {
+        if isVisible(.privacy) {
+            let showTelemetry = isRowVisible(.privacy, label: "本机性能与使用统计")
+            let rows = buildRows { items in
+                if isRowVisible(.privacy, label: "关闭标签时清除 Cookie") {
+                    items.append(SettingsCardRow(id: "clear-cookies-on-close") {
+                        Toggle("关闭标签时清除 Cookie", isOn: clearCookiesOnTabCloseBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-clear-cookies-on-close")
+                    })
+                }
+                if showTelemetry {
+                    items.append(SettingsCardRow(id: "telemetry") {
+                        Toggle("本机性能与使用统计", isOn: telemetryBinding)
+                            .toggleStyle(.harmony)
+                            .accessibilityIdentifier("settings-telemetry")
+                    })
+                }
+                if isRowVisible(.privacy, label: "清除浏览数据") {
+                    items.append(SettingsCardRow(id: "clear-data") {
+                        HarmonyDisclosureRow(
+                            title: "清除浏览数据",
+                            titleColor: DesignTokens.danger
+                        ) {
+                            showsClearBrowsingData = true
+                        }
+                        .accessibilityIdentifier("settings-clear-data")
+                    })
+                }
+            }
+            let footer: String? = showTelemetry
+                ? "默认关闭。开启后向 Apple Unified Logging 写入诊断，并将匿名统计事件同步至 ShuYiShu（https://trending.youdroid.top），包含启动、页面耗时、内存告警和操作名称；不记录网址、标题、查询或文章内容，无痕标签始终不记录或上传。"
+                : nil
+            sectionCard(title: "隐私", rows: rows, footer: footer)
+        }
+    }
+
+    @ViewBuilder
+    private var aboutSection: some View {
+        if isVisible(.about) {
+            let rows = buildRows { items in
+                if isRowVisible(.about, label: "关于卓阅") {
+                    items.append(SettingsCardRow(id: "about") {
+                        HarmonyDisclosureRow(
+                            title: "关于卓阅",
+                            value: AppInformation.versionLabel()
+                        ) {
+                            showsAbout = true
+                        }
+                        .accessibilityIdentifier("settings-about")
+                    })
+                }
+                if isRowVisible(.about, label: "意见反馈") {
+                    items.append(SettingsCardRow(id: "feedback") {
+                        HarmonyDisclosureRow(title: "意见反馈") {
+                            showsFeedback = true
+                        }
+                        .accessibilityIdentifier("settings-feedback")
+                    })
+                }
+            }
+            sectionCard(title: "关于", rows: rows)
+        }
+    }
+
+    // MARK: - Section & Row Helpers
+
+    private func buildRows(_ build: (inout [SettingsCardRow]) -> Void) -> [SettingsCardRow] {
+        var rows: [SettingsCardRow] = []
+        build(&rows)
+        return rows
+    }
+
+    @ViewBuilder
+    private func sectionCard(
+        title: String,
+        topPadding: CGFloat = 20,
+        rows: [SettingsCardRow],
+        footer: String? = nil,
+        footerColor: Color = DesignTokens.textSecondary
+    ) -> some View {
+        if !rows.isEmpty {
+            HarmonyGroupLabel(title, topPadding: topPadding)
+            HarmonySectionCard {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 {
+                        HarmonyRowDivider()
+                    }
+                    row.view
+                }
+            }
+            if let footer, !footer.isEmpty {
+                Text(footer)
+                    .font(.system(size: 12))
+                    .foregroundStyle(footerColor)
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func menuOptionLabel(_ text: String, selected: Bool) -> some View {
+        if selected {
+            Label(text, systemImage: "checkmark")
+        } else {
+            Text(text)
+        }
     }
 
     private func handleBookmarkImport(_ result: Result<URL, Error>) {
@@ -619,15 +998,20 @@ struct SettingsSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Text(entry.origin)
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(DesignTokens.textPrimary)
                     .lineLimit(1)
                 Spacer()
-                Button(role: .destructive) {
+                Button {
                     session.removeSitePermission(entry.origin)
                 } label: {
                     Image(systemName: "trash")
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.danger)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .accessibilityLabel("移除 \(entry.origin) 的权限设置")
             }
 
@@ -647,6 +1031,7 @@ struct SettingsSheet: View {
                             .foregroundStyle(DesignTokens.textSecondary)
                     }
                     .font(.system(size: 13))
+                    .frame(minHeight: 32)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -656,14 +1041,14 @@ struct SettingsSheet: View {
                 .accessibilityIdentifier("site-permission-\(entry.origin)-\(kind.rawValue)")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 10)
     }
 
     private func permissionColor(_ decision: SitePermissionDecision) -> Color {
         switch decision {
         case .prompt: return DesignTokens.textSecondary
         case .allow: return DesignTokens.accent
-        case .deny: return .red
+        case .deny: return DesignTokens.danger
         }
     }
 
@@ -876,14 +1261,5 @@ struct SettingsSheet: View {
             get: { session.settings.telemetryEnabled },
             set: { session.setTelemetryEnabled($0) }
         )
-    }
-}
-
-fileprivate extension View {
-    @ViewBuilder
-    func settingsSearchVisible(_ isVisible: Bool) -> some View {
-        if isVisible {
-            self
-        }
     }
 }

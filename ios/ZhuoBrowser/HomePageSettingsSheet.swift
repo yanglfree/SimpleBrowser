@@ -6,72 +6,163 @@ struct HomePageSettingsSheet: View {
     let onOpenBackgroundPicker: () -> Void
     let onOpenSettings: (SettingsSection?) -> Void
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("起始页") {
-                    Toggle("显示快捷站点", isOn: quickSitesEnabledBinding)
-                        .tint(DesignTokens.accent)
-                        .accessibilityIdentifier("home-settings-quick-sites")
-                    Stepper(
-                        value: quickSiteLimitBinding,
-                        in: 4...8,
-                        step: 2
-                    ) {
-                        Text("快捷站点数量：\(session.settings.quickSiteLimit)")
-                    }
-                    .disabled(!session.settings.quickSitesEnabled)
-                    .accessibilityIdentifier("home-settings-quick-site-limit")
-                    Toggle("显示首页背景", isOn: homeBackgroundEnabledBinding)
-                        .tint(DesignTokens.accent)
-                        .accessibilityIdentifier("home-settings-background-enabled")
-                    Button {
-                        route(to: onOpenBackgroundPicker)
-                    } label: {
-                        HStack {
-                            Text("选择首页背景")
-                            Spacer()
-                            Text(backgroundLabel)
-                                .foregroundStyle(DesignTokens.textSecondary)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DesignTokens.textSecondary)
-                        }
-                    }
-                    .accessibilityIdentifier("home-settings-background-picker")
-                }
+    private var usesDarkGlass: Bool {
+        session.settings.homeBackgroundEnabled
+    }
 
-                Section("外观与设置") {
-                    Button {
-                        route { onOpenSettings(.appearance) }
-                    } label: {
-                        HStack {
-                            Text("页面主题")
-                            Spacer()
-                            Text(session.settings.appearance.label)
-                                .foregroundStyle(DesignTokens.textSecondary)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DesignTokens.textSecondary)
+    private var sheetBackground: Color {
+        usesDarkGlass ? DesignTokens.homeMenuBackground : DesignTokens.pageBackground
+    }
+
+    private var cardBackground: Color {
+        usesDarkGlass ? DesignTokens.homePanelSubtle : DesignTokens.surfacePanel
+    }
+
+    private var cardBorder: Color {
+        usesDarkGlass ? DesignTokens.homeControlBorder : DesignTokens.border
+    }
+
+    private var dividerColor: Color {
+        usesDarkGlass ? DesignTokens.homePanelDivider : DesignTokens.border
+    }
+
+    private var primaryText: Color {
+        usesDarkGlass ? DesignTokens.homeTextPrimary : DesignTokens.textPrimary
+    }
+
+    private var secondaryText: Color {
+        usesDarkGlass ? DesignTokens.homeTextSecondary : DesignTokens.textSecondary
+    }
+
+    private var controlBackground: Color {
+        usesDarkGlass ? DesignTokens.homePanelSubtle : DesignTokens.surfaceSubtle
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(usesDarkGlass ? DesignTokens.homePanelBorder : DesignTokens.handle)
+                .frame(width: 36, height: 4)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 12) {
+                Text("页面设置")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(primaryText)
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(secondaryText)
+                        .frame(width: 34, height: 34)
+                        .background(controlBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("完成")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 6)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    VStack(spacing: 0) {
+                        Toggle("显示快捷站点", isOn: quickSitesEnabledBinding)
+                            .toggleStyle(.harmony(labelColor: primaryText, minHeight: 50))
+                            .accessibilityIdentifier("home-settings-quick-sites")
+
+                        HarmonyRowDivider(color: dividerColor)
+
+                        Toggle("显示首页背景", isOn: homeBackgroundEnabledBinding)
+                            .toggleStyle(.harmony(labelColor: primaryText, minHeight: 50))
+                            .accessibilityIdentifier("home-settings-background-enabled")
+
+                        HarmonyRowDivider(color: dividerColor)
+
+                        HarmonyCountStepperRow(
+                            title: "快捷站点数量",
+                            value: quickSiteLimitBinding,
+                            range: 4...8,
+                            step: 2,
+                            style: .chevrons,
+                            foregroundColor: primaryText,
+                            buttonBackground: controlBackground,
+                            minHeight: 50
+                        )
+                        .disabled(!session.settings.quickSitesEnabled)
+                        .opacity(session.settings.quickSitesEnabled ? 1 : 0.45)
+                        .accessibilityIdentifier("home-settings-quick-site-limit")
+
+                        HarmonyRowDivider(color: dividerColor)
+
+                        HarmonyDisclosureRow(
+                            title: "选择首页背景",
+                            value: backgroundLabel,
+                            titleColor: primaryText,
+                            valueColor: secondaryText,
+                            minHeight: 50
+                        ) {
+                            route(to: onOpenBackgroundPicker)
                         }
+                        .accessibilityIdentifier("home-settings-background-picker")
                     }
+                    .padding(.horizontal, 16)
+                    .background(cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(cardBorder, lineWidth: 1)
+                    )
+
+                    HarmonyDisclosureRow(
+                        title: "页面主题",
+                        value: session.settings.appearance.label,
+                        titleColor: primaryText,
+                        valueColor: secondaryText,
+                        minHeight: 52
+                    ) {
+                        route { onOpenSettings(.appearance) }
+                    }
+                    .padding(.horizontal, 16)
+                    .background(cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(cardBorder, lineWidth: 1)
+                    )
                     .accessibilityIdentifier("home-settings-appearance")
-                    Button("更多设置") {
+
+                    Button {
                         route { onOpenSettings(nil) }
+                    } label: {
+                        Text("更多设置")
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(primaryText)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(
+                                Color.clear,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(usesDarkGlass ? DesignTokens.homePanelBorder : DesignTokens.border, lineWidth: 1)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("home-settings-more")
                 }
-            }
-            .scrollContentBackground(.hidden)
-            .background(DesignTokens.pageBackground)
-            .navigationTitle("页面设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(sheetBackground.ignoresSafeArea())
+        .presentationBackground(sheetBackground)
         .accessibilityIdentifier("home-page-settings")
     }
 

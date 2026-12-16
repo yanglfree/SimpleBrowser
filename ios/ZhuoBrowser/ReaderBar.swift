@@ -17,21 +17,36 @@ struct ReaderBar: View {
 
     var body: some View {
         let theme = ReaderTheme.theme(for: session.readerSettings.paper)
+        let primaryColor = Color(hex: theme.textPrimary)
+        let secondaryColor = Color(hex: theme.textSecondary)
         HStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button("A−") {
+            HStack(spacing: 4) {
+                Button {
                     session.readerSettings.shrink()
                     session.refreshReader()
+                } label: {
+                    Text("A−")
+                        .font(.system(size: 13))
+                        .foregroundStyle(secondaryColor)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .disabled(!session.readerSettings.canShrink)
                 .opacity(session.readerSettings.canShrink ? 1 : 0.35)
                 .accessibilityIdentifier("reader-shrink")
 
-                Button("A+") {
+                Button {
                     session.readerSettings.grow()
                     session.refreshReader()
+                } label: {
+                    Text("A+")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(primaryColor)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(.system(size: 16, weight: .medium))
+                .buttonStyle(.plain)
                 .disabled(!session.readerSettings.canGrow)
                 .opacity(session.readerSettings.canGrow ? 1 : 0.35)
                 .accessibilityIdentifier("reader-grow")
@@ -49,8 +64,11 @@ struct ReaderBar: View {
                     Text("行距")
                         .font(.system(size: 12))
                 }
-                .foregroundStyle(Color(hex: theme.textSecondary))
+                .foregroundStyle(secondaryColor)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("reader-line-height")
 
             Spacer(minLength: 8)
@@ -70,37 +88,52 @@ struct ReaderBar: View {
                                     lineWidth: session.readerSettings.paper == paper ? 1.5 : 1
                                 )
                             )
+                            .frame(minWidth: 28, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("reader-paper-\(paper.rawValue)")
                 }
             }
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 12) {
-                Button("保存") {
+            HStack(spacing: 4) {
+                Button {
                     if let onSaveOffline {
                         onSaveOffline()
                     } else {
                         session.captureCurrentArticle()
                     }
+                } label: {
+                    Text("保存")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(primaryColor)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(.system(size: 12, weight: .medium))
+                .buttonStyle(.plain)
                 .disabled(isSavingActiveArticle)
                 .opacity(isSavingActiveArticle ? 0.4 : 1)
                 .accessibilityIdentifier("reader-save-offline")
 
-                Button("完成") {
+                Button {
                     session.toggleReader()
+                } label: {
+                    Text("完成")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(primaryColor)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(.system(size: 14, weight: .medium))
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("reader-done")
             }
         }
         .font(.system(size: 13))
-        .foregroundStyle(Color(hex: theme.textPrimary))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .foregroundStyle(primaryColor)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 46)
         .background(Color(hex: theme.background))
         .overlay(alignment: .bottom) {
             Rectangle()

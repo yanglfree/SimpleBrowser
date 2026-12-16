@@ -5,55 +5,84 @@ struct SiteSecuritySheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 14) {
-                        Image(systemName: iconName)
-                            .font(.system(size: 28, weight: .medium))
-                            .foregroundStyle(iconColor)
-                            .frame(width: 42)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(title)
-                                .font(.headline)
-                            Text(message)
-                                .font(.subheadline)
-                                .foregroundStyle(DesignTokens.textSecondary)
+        HarmonySheetScaffold(
+            title: "网站安全",
+            showsHandle: true,
+            showsBottomDivider: true,
+            closeAccessibilityIdentifier: "security-done",
+            closeAccessibilityLabel: "完成",
+            onClose: { dismiss() }
+        ) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    HarmonySectionCard(verticalPadding: 16) {
+                        HStack(spacing: 14) {
+                            Image(systemName: iconName)
+                                .font(.system(size: 28, weight: .medium))
+                                .foregroundStyle(iconColor)
+                                .frame(width: 40)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(title)
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.textPrimary)
+                                Text(message)
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(DesignTokens.textSecondary)
+                                    .lineSpacing(2)
+                            }
+                            Spacer(minLength: 0)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.top, 18)
                     .accessibilityIdentifier("security-state")
-                }
 
-                Section("网站") {
-                    LabeledContent("域名", value: host)
-                    LabeledContent("连接", value: connectionLabel)
-                }
+                    HarmonyGroupLabel("网站")
+                    HarmonySectionCard {
+                        infoRow("域名", value: host.isEmpty ? "当前页面" : host)
+                        HarmonyRowDivider()
+                        infoRow("连接", value: connectionLabel)
+                    }
 
-                Section("证书") {
-                    Text(certificateMessage)
-                        .foregroundStyle(DesignTokens.textSecondary)
-                }
+                    HarmonyGroupLabel("证书")
+                    HarmonySectionCard(verticalPadding: 14) {
+                        Text(certificateMessage)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(DesignTokens.textSecondary)
+                            .lineSpacing(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
 
-                Section {
-                    Button("清除该站点的数据", role: .destructive) {
+                    HarmonySecondaryButton(
+                        title: "清除该站点的数据",
+                        role: .destructive
+                    ) {
                         session.clearCurrentSiteData()
                     }
+                    .padding(.top, 20)
                     .accessibilityIdentifier("security-clear-site-data")
-                } footer: {
-                    Text("将清除此站点的 Cookie、网站存储、缓存、历史、权限和内容拦截例外，然后重新载入页面。")
+
+                    HarmonySectionFooter("将清除此站点的 Cookie、网站存储、缓存、历史、权限和内容拦截例外，然后重新载入页面。")
                 }
-            }
-            .navigationTitle("网站安全")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 32)
             }
         }
         .presentationDetents([.medium, .large])
         .accessibilityIdentifier("security-sheet")
+    }
+
+    private func infoRow(_ label: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.textPrimary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 13.5))
+                .foregroundStyle(DesignTokens.textSecondary)
+                .lineLimit(1)
+        }
+        .frame(minHeight: 52)
     }
 
     private var state: SiteSecurityState {
@@ -73,7 +102,11 @@ struct SiteSecuritySheet: View {
     }
 
     private var iconColor: Color {
-        state == .secure ? DesignTokens.accent : (state == .unknown ? DesignTokens.textSecondary : .orange)
+        switch state {
+        case .secure: return DesignTokens.accent
+        case .insecure, .certificateError: return DesignTokens.danger
+        case .unknown: return DesignTokens.textSecondary
+        }
     }
 
     private var title: String {

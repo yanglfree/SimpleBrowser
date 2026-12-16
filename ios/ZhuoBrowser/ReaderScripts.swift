@@ -81,16 +81,30 @@ enum ReaderScripts {
           }
           sheet.textContent =
             'html,body{background:' + paper + ' !important;margin:0 !important;padding:0 !important;' +
+              'width:100% !important;max-width:none !important;min-width:0 !important;' +
+              'height:auto !important;min-height:100% !important;display:block !important;' +
+              'position:static !important;float:none !important;text-align:left !important;' +
+              'columns:auto !important;column-count:auto !important;writing-mode:horizontal-tb !important;' +
               '-webkit-user-select:text !important;user-select:text !important;-webkit-touch-callout:default !important}' +
             '#__mb-reader, #__mb-reader *{-webkit-user-select:text !important;user-select:text !important;-webkit-touch-callout:default !important}' +
             'body > :not(#__mb-reader){display:none !important}' +
-            '#__mb-reader{box-sizing:border-box;width:100%;max-width:680px;margin:0 auto;padding:26px 22px 64px;' +
+            '#__mb-reader{box-sizing:border-box !important;display:block !important;float:none !important;' +
+              'position:static !important;width:100% !important;max-width:680px !important;min-width:0 !important;' +
+              'margin:0 auto !important;padding:26px 22px 64px !important;text-align:left !important;' +
               'font-family:"Noto Serif SC","Songti SC",Georgia,serif;color:' + body + '}' +
             '#__mb-reader h1{font-size:' + (fontSize + 8) + 'px;line-height:1.55;font-weight:600;' +
-              'color:' + title + ';margin:0 0 22px;text-wrap:pretty}' +
-            '#__mb-reader .__mb-reader-body{font-size:' + fontSize + 'px;line-height:' + lineHeight + ';' +
-              'text-align:justify;color:' + body + '}' +
-            '#__mb-reader p{margin:0 0 ' + Math.round(fontSize * 1.3) + 'px}' +
+              'color:' + title + ';margin:0 0 22px;padding:0;width:auto !important;max-width:100% !important;' +
+              'text-align:left;text-wrap:pretty}' +
+            '#__mb-reader .__mb-reader-body{box-sizing:border-box !important;display:block !important;' +
+              'float:none !important;position:static !important;width:100% !important;max-width:100% !important;' +
+              'min-width:0 !important;margin:0 !important;padding:0 !important;font-size:' + fontSize + 'px;' +
+              'line-height:' + lineHeight + ';text-align:justify;color:' + body + '}' +
+            '#__mb-reader .__mb-reader-body > article,#__mb-reader .__mb-reader-body > main,' +
+              '#__mb-reader .__mb-reader-body > div,#__mb-reader .__mb-reader-body > section{' +
+              'box-sizing:border-box !important;display:block !important;float:none !important;position:static !important;' +
+              'width:100% !important;max-width:100% !important;min-width:0 !important;margin:0 !important;padding:0 !important}' +
+            '#__mb-reader p{margin:0 0 ' + Math.round(fontSize * 1.3) + 'px;width:auto !important;' +
+              'max-width:100% !important;min-width:0 !important;float:none !important;position:static !important}' +
             '#__mb-reader h2,#__mb-reader h3{color:' + title + ';line-height:1.5;margin:1.6em 0 .6em}' +
             '#__mb-reader img{max-width:100%;height:auto;border-radius:10px;display:block;margin:22px auto}' +
             '#__mb-reader a{color:' + accent + ';text-decoration:none}' +
@@ -99,7 +113,7 @@ enum ReaderScripts {
             '#__mb-reader pre{overflow-x:auto;padding:14px;border-radius:10px;background:rgba(128,128,128,.12)}' +
             '#__mb-reader blockquote{margin:1.4em 0;padding-left:16px;border-left:2px solid ' + accent + ';opacity:.85}';
 
-          document.body.setAttribute('style', 'margin:0;background:' + paper + ';font-size:0;-webkit-user-select:text !important;user-select:text !important;');
+          document.body.setAttribute('style', 'margin:0;padding:0;width:100%;max-width:none;min-width:0;display:block;background:' + paper + ';font-size:0;-webkit-user-select:text !important;user-select:text !important;');
           var metrics = S.metrics || {};
           return JSON.stringify({ status: 'reader', result: metrics.result || 'complete',
             strategy: metrics.strategy || 'unknown', candidateChars: metrics.candidateChars || 0,

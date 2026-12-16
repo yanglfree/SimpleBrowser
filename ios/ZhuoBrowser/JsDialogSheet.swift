@@ -18,7 +18,7 @@ struct JsDialogSheet: View {
 
             VStack(alignment: .leading, spacing: 14) {
                 Text("\(dialog.titleHost) 显示")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(DesignTokens.textPrimary)
                     .lineLimit(2)
 
@@ -36,46 +36,30 @@ struct JsDialogSheet: View {
                     TextField("请输入内容", text: $inputText)
                         .textFieldStyle(.plain)
                         .focused($isInputFocused)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(
-                            DesignTokens.surfaceSubtle,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .foregroundStyle(DesignTokens.textPrimary)
+                        .harmonyInputField(height: 46, cornerRadius: 12, horizontalPadding: 12)
                         .accessibilityIdentifier("js-dialog-input")
                 }
 
                 HStack(spacing: 10) {
                     if dialog.kind != .alert {
-                        Button {
+                        HarmonySecondaryButton(
+                            title: "取消",
+                            role: .standard,
+                            height: 48,
+                            cornerRadius: 16
+                        ) {
                             dialog.cancel()
                             onFinish()
-                        } label: {
-                            Text("取消")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(DesignTokens.textPrimary)
-                                .frame(maxWidth: .infinity, minHeight: 42)
-                                .background(
-                                    DesignTokens.surfaceSubtle,
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
                         }
                         .accessibilityIdentifier("js-dialog-cancel")
                     }
 
-                    Button {
-                        submit()
-                    } label: {
-                        Text("确定")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(DesignTokens.accentForeground)
-                            .frame(maxWidth: .infinity, minHeight: 42)
-                            .background(
-                                DesignTokens.accentFill,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
-                    }
+                    HarmonyPrimaryButton(
+                        title: "确定",
+                        height: 48,
+                        cornerRadius: 16,
+                        action: submit
+                    )
                     .accessibilityIdentifier("js-dialog-confirm")
                 }
             }
@@ -89,6 +73,7 @@ struct JsDialogSheet: View {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(DesignTokens.border, lineWidth: 1)
             )
+            .shadow(color: DesignTokens.shadowSoft, radius: 16, y: 6)
             .padding(.horizontal, 24)
         }
         .accessibilityElement(children: .contain)

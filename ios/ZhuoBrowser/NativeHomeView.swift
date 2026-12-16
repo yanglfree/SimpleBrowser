@@ -19,14 +19,9 @@ struct NativeHomeView: View {
     var onHistory: () -> Void = {}
     @State private var isEditingQuickSites = false
 
-    private let tileColors: [Color] = [
-        Color(red: 0.15, green: 0.39, blue: 0.92),
-        Color(red: 0.88, green: 0.11, blue: 0.28),
-        Color(red: 0.02, green: 0.59, blue: 0.41),
-        Color(red: 0.85, green: 0.47, blue: 0.02),
-        Color(red: 0.49, green: 0.23, blue: 0.93),
-        Color(red: 0.03, green: 0.57, blue: 0.70)
-    ]
+    private var tileColors: [Color] {
+        DesignTokens.siteTileColors
+    }
 
     var body: some View {
         ZStack {
@@ -49,24 +44,28 @@ struct NativeHomeView: View {
                 )
                 let tileSize = CGFloat(QuickSitePolicy.tileSize(width: Double(size.width)))
                 let tileCornerRadius = CGFloat(QuickSitePolicy.tileCornerRadius(width: Double(size.width)))
-                ScrollView {
-                    VStack(spacing: 24) {
-                        if !hidePageSettings {
-                            header
+                ZStack(alignment: .top) {
+                    ScrollView {
+                        VStack(spacing: 24) {
+                            if settings.quickSitesEnabled {
+                                siteGrid(
+                                    columnsCount: columnsCount,
+                                    isWide: isWide,
+                                    tileSize: tileSize,
+                                    tileCornerRadius: tileCornerRadius
+                                )
+                            }
                         }
-                        if settings.quickSitesEnabled {
-                            siteGrid(
-                                columnsCount: columnsCount,
-                                isWide: isWide,
-                                tileSize: tileSize,
-                                tileCornerRadius: tileCornerRadius
-                            )
-                            .padding(.top, hidePageSettings ? 28 : 0)
-                        }
+                        .frame(maxWidth: isWide ? 680 : 460)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, hidePageSettings ? 28 : 84)
+                        .padding(.bottom, 108)
+                        .frame(minHeight: size.height, alignment: .center)
                     }
-                    .frame(maxWidth: isWide ? 680 : 460)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 32)
+
+                    if !hidePageSettings {
+                        header
+                    }
                 }
             }
         }
@@ -87,28 +86,17 @@ struct NativeHomeView: View {
             Spacer()
             Button(action: onSettings) {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(settings.homeBackgroundEnabled ? .white : DesignTokens.textPrimary)
-                    .frame(width: 38, height: 38)
-                    .background(
-                        settings.homeBackgroundEnabled
-                            ? AnyShapeStyle(DesignTokens.homeChromeBackground)
-                            : AnyShapeStyle(DesignTokens.surfacePanel),
-                        in: Circle()
-                    )
-                    .overlay(
-                        Circle()
-                            .stroke(
-                                settings.homeBackgroundEnabled ? Color.white.opacity(0.22) : DesignTokens.border,
-                                lineWidth: 1
-                            )
-                    )
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(primaryText)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("home-settings")
             .accessibilityLabel("主页设置")
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
     }
 
     private func siteGrid(
@@ -127,15 +115,21 @@ struct NativeHomeView: View {
                         isEditingQuickSites = false
                     }
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(primaryText)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(DesignTokens.accentStrong)
+                .frame(width: 76, height: 40)
                 .background(
                     settings.homeBackgroundEnabled
-                        ? AnyShapeStyle(DesignTokens.homeChromeBackground)
-                        : AnyShapeStyle(DesignTokens.surfaceSubtle),
-                    in: Capsule()
+                        ? AnyShapeStyle(DesignTokens.homeTileBackground)
+                        : AnyShapeStyle(DesignTokens.surfacePanel),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(
+                            settings.homeBackgroundEnabled ? DesignTokens.homeControlBorder : DesignTokens.border,
+                            lineWidth: 1
+                        )
                 )
                 .accessibilityIdentifier("quick-site-edit-done")
             }
@@ -163,7 +157,7 @@ struct NativeHomeView: View {
                                     .frame(width: tileSize, height: tileSize)
                                     .background(
                                         settings.homeBackgroundEnabled
-                                            ? AnyShapeStyle(DesignTokens.homeChromeBackground)
+                                            ? AnyShapeStyle(DesignTokens.homeTileBackground)
                                             : AnyShapeStyle(DesignTokens.surfaceSubtle),
                                         in: RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
                                     )
@@ -244,9 +238,9 @@ struct NativeHomeView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(DesignTokens.contentBackground)
                         .frame(width: 24, height: 24)
-                        .background(.red, in: Circle())
+                        .background(DesignTokens.danger, in: Circle())
                 }
                 .offset(x: 4, y: -4)
                 .accessibilityLabel("移除 \(site.title)")
@@ -266,11 +260,17 @@ struct NativeHomeView: View {
         let colorIndex = ((site.colorIndex % tileColors.count) + tileColors.count) % tileColors.count
         return VStack(spacing: isWide ? 10 : 8) {
             if let image = siteIcons[URLPolicy.rawHost(site.url)] {
-                SiteIconThumbnail(image: image, size: tileSize, cornerRadius: cornerRadius)
+                SiteIconThumbnail(
+                    image: image,
+                    size: tileSize,
+                    cornerRadius: cornerRadius,
+                    background: settings.homeBackgroundEnabled ? DesignTokens.homeTileBackground : DesignTokens.surfacePanel,
+                    contentMode: .fill
+                )
             } else if let theme = QuickSiteSemanticPolicy.theme(title: site.title, url: site.url) {
                 Image(systemName: theme.systemImageName)
                     .font(.system(size: isWide ? 24 : 19, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DesignTokens.homeTextPrimary)
                     .frame(width: tileSize, height: tileSize)
                     .background(
                         Color(hex: theme.backgroundHex),
@@ -279,7 +279,7 @@ struct NativeHomeView: View {
             } else {
                 Text(site.badge)
                     .font(.system(size: isWide ? 23 : 18, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(DesignTokens.siteTileForegroundColors[colorIndex])
                     .frame(width: tileSize, height: tileSize)
                     .background(tileColors[colorIndex], in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
@@ -315,11 +315,7 @@ struct NativeHomeView: View {
                     .scaledToFill()
                     .clipped()
             } else {
-                LinearGradient(
-                    colors: [Color(hex: "#31584D"), Color(hex: "#91AA91")],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                DesignTokens.homeBackgroundFallback
             }
         case .daily, .custom:
             if let backgroundImage {
@@ -327,12 +323,12 @@ struct NativeHomeView: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                LinearGradient(colors: [Color(hex: "#31584D"), Color(hex: "#91AA91")], startPoint: .topLeading, endPoint: .bottomTrailing)
+                DesignTokens.homeBackgroundFallback
             }
         }
     }
 
     private var primaryText: Color {
-        settings.homeBackgroundEnabled ? .white : DesignTokens.textPrimary
+        settings.homeBackgroundEnabled ? DesignTokens.homeTextPrimary : DesignTokens.textPrimary
     }
 }

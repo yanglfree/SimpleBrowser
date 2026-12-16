@@ -33,14 +33,15 @@ struct PageLoadErrorView: View {
                     .lineLimit(3)
                     .padding(.horizontal, 32)
 
-                Button("重试", action: onRetry)
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                    .tint(DesignTokens.accent)
-                    .frame(width: 128)
-                    .padding(.top, 6)
-                    .accessibilityIdentifier("page-error-retry")
+                HarmonyPrimaryButton(
+                    title: "重试",
+                    height: 44,
+                    cornerRadius: 22,
+                    maxWidth: 128,
+                    action: onRetry
+                )
+                .padding(.top, 6)
+                .accessibilityIdentifier("page-error-retry")
 
                 if presentation.showsSecurityDetails {
                     Button("查看安全信息", action: onShowSecurity)

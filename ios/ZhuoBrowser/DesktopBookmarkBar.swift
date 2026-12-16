@@ -50,7 +50,7 @@ struct DesktopBookmarkBar: View {
             }
             .padding(.horizontal, 9)
             .frame(height: 26)
-            .background(DesignTokens.surfaceSubtle.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)

@@ -15,8 +15,10 @@ struct DownloadListContent: View {
     var body: some View {
         Group {
             if session.downloads.tasks.isEmpty {
-                ContentUnavailableView("暂无下载", systemImage: "arrow.down.circle")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HarmonyEmptyState(
+                    title: "暂无下载",
+                    systemImage: "arrow.down.circle"
+                )
             } else {
                 List(session.downloads.tasks) { task in
                     DownloadTaskRow(
@@ -28,6 +30,9 @@ struct DownloadListContent: View {
                         onOpen: { open(task) },
                         onShare: { share(task) }
                     )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("删除记录", role: .destructive) {
                             session.downloads.remove(task.id, deleteFile: false)
@@ -52,7 +57,7 @@ struct DownloadListContent: View {
                     }
                     .accessibilityIdentifier("download-row-\(task.id)")
                 }
-                .listStyle(.plain)
+                .harmonyThemedList(background: DesignTokens.pageBackground)
             }
         }
         .sheet(isPresented: $showsShare) {
@@ -80,17 +85,21 @@ struct DownloadSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        HarmonySheetScaffold(
+            title: "下载任务",
+            showsBottomDivider: true,
+            closeAccessibilityIdentifier: "downloads-done",
+            closeAccessibilityLabel: "完成",
+            onClose: { dismiss() }
+        ) {
+            if !session.downloads.tasks.isEmpty {
+                Text("\(session.downloads.tasks.count)")
+                    .font(.system(size: 14))
+                    .monospacedDigit()
+                    .foregroundStyle(DesignTokens.textSecondary)
+            }
+        } content: {
             DownloadListContent()
-                .background(DesignTokens.pageBackground)
-                .navigationTitle("下载")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("完成") { dismiss() }
-                            .accessibilityIdentifier("downloads-done")
-                    }
-                }
         }
         .accessibilityIdentifier("download-sheet")
     }
@@ -109,27 +118,51 @@ private struct DownloadTaskRow: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(task.fileName)
+                    .font(.system(size: 14.5, weight: .medium))
                     .foregroundStyle(DesignTokens.textPrimary)
                     .lineLimit(1)
-                Spacer()
+                Spacer(minLength: 8)
                 Text(statusLabel)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(statusColor)
             }
 
-            ProgressView(value: progress)
-                .tint(DesignTokens.accent)
-                .accessibilityIdentifier("download-progress-\(task.id)")
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(DesignTokens.barTrack)
+                    if progress > 0 {
+                        Capsule()
+                            .fill(DesignTokens.barFill)
+                            .frame(width: max(6, proxy.size.width * CGFloat(progress)))
+                    }
+                }
+            }
+            .frame(height: 5)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("下载进度")
+            .accessibilityValue("\(Int(progress * 100))%")
+            .accessibilityIdentifier("download-progress-\(task.id)")
 
             HStack(spacing: 14) {
                 Text(progressLabel)
                     .font(.system(size: 12))
                     .foregroundStyle(DesignTokens.textSecondary)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 8)
                 actionButtons
             }
         }
-        .padding(.vertical, 6)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(
+            DesignTokens.surfacePanel,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
     }
 
     @ViewBuilder
@@ -152,10 +185,15 @@ private struct DownloadTaskRow: View {
     }
 
     private func action(_ title: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
-        Button(title, role: role, action: action)
-            .font(.system(size: 12, weight: .medium))
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("download-\(title)-\(task.id)")
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(role == .destructive ? DesignTokens.danger : DesignTokens.accent)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("download-\(title)-\(task.id)")
     }
 
     private var progress: Double {
@@ -174,7 +212,7 @@ private struct DownloadTaskRow: View {
     }
 
     private var statusColor: Color {
-        task.status == .failed ? DesignTokens.textSecondary : DesignTokens.accent
+        task.status == .failed ? DesignTokens.danger : DesignTokens.accent
     }
 
     private var progressLabel: String {

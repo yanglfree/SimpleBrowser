@@ -17,17 +17,44 @@ struct PageActionsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var currentPage = 0
 
+    private var usesHomeTheme: Bool {
+        context.isHome && session.settings.homeBackgroundEnabled
+    }
+
+    private var panelColor: Color {
+        usesHomeTheme ? DesignTokens.homeMenuBackground : DesignTokens.surfacePanel
+    }
+
+    private var cardColor: Color {
+        usesHomeTheme ? DesignTokens.homePanelSubtle : DesignTokens.surfaceSubtle
+    }
+
+    private var primaryColor: Color {
+        usesHomeTheme ? DesignTokens.homeTextPrimary : DesignTokens.textPrimary
+    }
+
+    private var secondaryColor: Color {
+        usesHomeTheme ? DesignTokens.homeTextSecondary : DesignTokens.textSecondary
+    }
+
+    private var handleColor: Color {
+        usesHomeTheme ? DesignTokens.homePanelDivider : DesignTokens.handle
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Capsule()
-                .fill(DesignTokens.handle)
+                .fill(handleColor)
                 .frame(width: 36, height: 4)
                 .padding(.top, 10)
                 .padding(.bottom, 12)
+                .accessibilityHidden(true)
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 14) {
                     quickStrip
+
+                    HarmonyRowDivider(color: handleColor)
 
                     TabView(selection: $currentPage) {
                         actionGrid(primaryTiles)
@@ -36,14 +63,14 @@ struct PageActionsSheet: View {
                             .tag(1)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
-                    .frame(height: currentPage == 0 ? 184 : 264)
+                    .frame(height: currentPage == 0 ? 164 : 244)
                     .animation(.easeInOut(duration: 0.2), value: currentPage)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         ForEach(0..<2, id: \.self) { index in
                             Capsule()
-                                .fill(index == currentPage ? DesignTokens.accentStrong : DesignTokens.handle)
-                                .frame(width: index == currentPage ? 16 : 6, height: 6)
+                                .fill(index == currentPage ? primaryColor : handleColor)
+                                .frame(width: index == currentPage ? 32 : 14, height: 4)
                                 .onTapGesture {
                                     withAnimation(.easeInOut(duration: 0.2)) {
                                         currentPage = index
@@ -54,19 +81,19 @@ struct PageActionsSheet: View {
 
                     cumulativeBlockingBanner
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 20)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(DesignTokens.surfacePanel)
+        .background(panelColor.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("page-actions-sheet")
     }
 
     private var quickStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 quickPill(
                     title: "首页",
                     symbol: "house",
@@ -98,7 +125,7 @@ struct PageActionsSheet: View {
                 }
 
                 quickPill(
-                    title: "剪贴板访问",
+                    title: "剪贴板",
                     symbol: "arrow.right.doc.on.clipboard",
                     telemetryKey: "clipboard_visit",
                     disabled: false,
@@ -117,12 +144,13 @@ struct PageActionsSheet: View {
                     session.shareCurrentPage()
                 }
             }
+            .padding(.horizontal, 2)
         }
     }
 
     private func actionGrid(_ tiles: [ActionGridTile]) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
-        return LazyVGrid(columns: columns, spacing: 12) {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+        return LazyVGrid(columns: columns, spacing: 10) {
             ForEach(tiles) { tile in
                 Button {
                     session.recordActionUsage(tile.telemetryKey)
@@ -130,31 +158,23 @@ struct PageActionsSheet: View {
                     DispatchQueue.main.async(execute: tile.action)
                 } label: {
                     VStack(spacing: 6) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(tile.isActive ? DesignTokens.accentStrong.opacity(0.14) : DesignTokens.surfaceSubtle)
-                                .frame(width: 48, height: 48)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .stroke(tile.isActive ? DesignTokens.accentStrong.opacity(0.5) : Color.clear, lineWidth: 1)
-                                )
-                            Image(systemName: tile.symbol)
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(
-                                    tile.isDisabled
-                                        ? DesignTokens.textSecondary.opacity(0.45)
-                                        : (tile.isActive ? DesignTokens.accentStrong : DesignTokens.textPrimary)
-                                )
-                        }
+                        Image(systemName: tile.symbol)
+                            .font(.system(size: 21, weight: .regular))
+                            .foregroundStyle(tile.isActive ? DesignTokens.accentStrong : secondaryColor)
+                            .frame(width: 34, height: 34)
                         Text(tile.title)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(tile.isDisabled ? DesignTokens.textSecondary.opacity(0.55) : DesignTokens.textPrimary)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(tile.isActive ? DesignTokens.accentStrong : primaryColor)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
                     .frame(maxWidth: .infinity)
+                    .frame(height: 72)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .disabled(tile.isDisabled)
+                .opacity(tile.isDisabled ? 0.45 : 1)
                 .accessibilityIdentifier(tile.accessibilityID)
             }
         }
@@ -174,18 +194,23 @@ struct PageActionsSheet: View {
             dismiss()
             DispatchQueue.main.async(execute: action)
         } label: {
-            HStack(spacing: 6) {
+            VStack(spacing: 6) {
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(secondaryColor)
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(primaryColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .foregroundStyle(disabled ? DesignTokens.textSecondary.opacity(0.5) : DesignTokens.textPrimary)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(DesignTokens.surfaceSubtle, in: Capsule())
+            .frame(width: 72, height: 68)
+            .background(cardColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+        .buttonStyle(.plain)
         .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
         .accessibilityIdentifier(accessibilityID)
     }
 
@@ -204,26 +229,23 @@ struct PageActionsSheet: View {
             }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "shield.lefthook.filled")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.accentStrong)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isBrowsing ? "本页拦截 \(tabTotal) 次 · 累计拦截 \(cumulative.total) 次" : "累计拦截 \(cumulative.total) 次")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(DesignTokens.textPrimary)
-                    Text(isBrowsing ? "查看内容拦截与站点例外" : "管理广告、弹窗与跟踪拦截")
-                        .font(.system(size: 11))
-                        .foregroundStyle(DesignTokens.textSecondary)
-                }
+                Image(systemName: "checkmark.shield")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(DesignTokens.accent)
+                Text(isBrowsing ? "本站已拦截 \(tabTotal) 条请求 · 累计 \(cumulative.total) 条" : "累计已拦截 \(cumulative.total) 条请求")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(secondaryColor)
+                    .lineLimit(1)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(DesignTokens.textSecondary)
+                    .foregroundStyle(secondaryColor)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(height: 48)
+            .background(cardColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("page-blocking-summary")
     }
 
@@ -252,7 +274,7 @@ struct PageActionsSheet: View {
             ActionGridTile(
                 id: "blocking",
                 title: "内容拦截",
-                symbol: "shield.lefthook.filled",
+                symbol: "shield.lefthalf.filled",
                 telemetryKey: "blocking",
                 isActive: false,
                 isDisabled: !isBrowsing,

@@ -38,56 +38,35 @@ struct HttpAuthSheet: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($isUserFocused)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        DesignTokens.surfaceSubtle,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
-                    .foregroundStyle(DesignTokens.textPrimary)
+                    .harmonyInputField(height: 48, cornerRadius: 12, horizontalPadding: 12)
                     .accessibilityIdentifier("http-auth-username")
 
                 SecureField("密码", text: $password)
                     .textFieldStyle(.plain)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        DesignTokens.surfaceSubtle,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
-                    .foregroundStyle(DesignTokens.textPrimary)
+                    .harmonyInputField(height: 48, cornerRadius: 12, horizontalPadding: 12)
                     .accessibilityIdentifier("http-auth-password")
 
                 HStack(spacing: 10) {
-                    Button {
+                    HarmonySecondaryButton(
+                        title: "取消",
+                        role: .standard,
+                        height: 48,
+                        cornerRadius: 16
+                    ) {
                         challenge.cancel()
                         onFinish()
-                    } label: {
-                        Text("取消")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(DesignTokens.textPrimary)
-                            .frame(maxWidth: .infinity, minHeight: 42)
-                            .background(
-                                DesignTokens.surfaceSubtle,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
                     }
                     .accessibilityIdentifier("http-auth-cancel")
 
-                    Button {
+                    HarmonyPrimaryButton(
+                        title: "登录",
+                        height: 48,
+                        cornerRadius: 16
+                    ) {
                         challenge.submit(username: username, password: password)
                         onFinish()
-                    } label: {
-                        Text("登录")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(DesignTokens.accentForeground)
-                            .frame(maxWidth: .infinity, minHeight: 42)
-                            .background(
-                                DesignTokens.accentFill,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
                     }
                     .accessibilityIdentifier("http-auth-submit")
                 }
@@ -102,6 +81,7 @@ struct HttpAuthSheet: View {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(DesignTokens.border, lineWidth: 1)
             )
+            .shadow(color: DesignTokens.shadowSoft, radius: 16, y: 6)
             .padding(.horizontal, 24)
         }
         .accessibilityElement(children: .contain)

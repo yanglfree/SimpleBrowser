@@ -42,6 +42,10 @@ struct BrowserDockView: View {
         !URLPolicy.isHomeURL(displayURL)
     }
 
+    private var usesHomeColors: Bool {
+        !isBrowsing && session.settings.homeBackgroundEnabled
+    }
+
     private var canGoBack: Bool {
         isBrowsing || activeTab?.canGoBack == true
     }
@@ -66,10 +70,6 @@ struct BrowserDockView: View {
         VStack(spacing: 0) {
             progressHairline
 
-            if session.tabs.count > 1 && session.settings.gesturesEnabled && session.settings.gestureTabSwitchEnabled {
-                tabSwipeIndicator
-            }
-
             HStack(spacing: 4) {
                 backButton
                 forwardButton
@@ -77,16 +77,11 @@ struct BrowserDockView: View {
                 tabBadgeButton
                 menuButton
             }
-            .padding(.horizontal, 8)
-            .frame(height: 50)
+            .padding(.horizontal, 10)
+            .frame(height: 54)
         }
         .offset(x: toolbarDragOffset)
-        .background(isPrivate ? DesignTokens.surfaceSubtle : DesignTokens.surfacePanel)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(DesignTokens.border)
-                .frame(height: 0.75)
-        }
+        .background(dockBackground)
         .highPriorityGesture(
             DragGesture(minimumDistance: session.settings.gesturesEnabled ? 12 : 100_000)
                 .onChanged { value in
@@ -127,16 +122,41 @@ struct BrowserDockView: View {
         }
     }
 
+    private var dockBackground: Color {
+        if usesHomeColors {
+            return .clear
+        }
+        if isPrivate {
+            return DesignTokens.surfaceSubtle
+        }
+        return DesignTokens.pageBackground
+    }
+
+    private var iconTint: Color {
+        usesHomeColors ? DesignTokens.homeTextSecondary : DesignTokens.dockIcon
+    }
+
     private var tabSwipeIndicator: some View {
+        let total = session.tabs.count
         let activeIndex = session.tabs.firstIndex(where: { $0.id == session.activeTabID }) ?? 0
-        return HStack(spacing: 4) {
-            ForEach(Array(session.tabs.enumerated()), id: \.element.id) { index, _ in
+        let visibleCount = min(total, 5)
+        let halfWindow = visibleCount / 2
+        let maxStart = max(0, total - visibleCount)
+        let start = min(max(0, activeIndex - halfWindow), maxStart)
+        let indices = Array(start..<(start + visibleCount))
+        return HStack(spacing: 3) {
+            ForEach(indices, id: \.self) { index in
                 Capsule()
-                    .fill(index == activeIndex ? DesignTokens.accentStrong : DesignTokens.handle)
+                    .fill(
+                        index == activeIndex
+                            ? (usesHomeColors ? DesignTokens.homeTextPrimary : DesignTokens.accentStrong)
+                            : (usesHomeColors ? DesignTokens.homeTextSecondary : DesignTokens.handle)
+                    )
                     .frame(width: index == activeIndex ? 12 : 4, height: 4)
             }
         }
-        .padding(.top, 4)
+        .padding(.bottom, 4)
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
@@ -146,8 +166,8 @@ struct BrowserDockView: View {
         } label: {
             Image(systemName: "chevron.left")
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(canGoBack ? DesignTokens.dockIcon : DesignTokens.textSecondary.opacity(0.45))
-                .frame(width: 34, height: 38)
+                .foregroundStyle(canGoBack ? iconTint : iconTint.opacity(0.34))
+                .frame(width: 34, height: 42)
                 .contentShape(Rectangle())
         }
         .disabled(!canGoBack)
@@ -164,8 +184,8 @@ struct BrowserDockView: View {
         } label: {
             Image(systemName: "chevron.right")
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(canGoForward ? DesignTokens.dockIcon : DesignTokens.textSecondary.opacity(0.45))
-                .frame(width: 32, height: 38)
+                .foregroundStyle(canGoForward ? iconTint : iconTint.opacity(0.34))
+                .frame(width: 32, height: 42)
                 .contentShape(Rectangle())
         }
         .disabled(!canGoForward)
@@ -177,85 +197,109 @@ struct BrowserDockView: View {
     }
 
     private var addressPill: some View {
-        HStack(spacing: 6) {
-            if isPrivate {
-                Text("无痕")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(DesignTokens.accentStrong)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(DesignTokens.accentStrong.opacity(0.14), in: Capsule())
-            }
+        ZStack(alignment: .bottom) {
+            HStack(spacing: 6) {
+                if isPrivate {
+                    Text("无痕")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(usesHomeColors ? DesignTokens.homeTextPrimary : DesignTokens.accentStrong)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            usesHomeColors ? DesignTokens.homePanelSubtle : DesignTokens.accentStrong.opacity(0.14),
+                            in: Capsule()
+                        )
+                }
 
-            if isBrowsing {
+                if isBrowsing {
+                    Button {
+                        performDockTap { session.openSecurityPanel() }
+                    } label: {
+                        Image(systemName: securitySymbolName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(securityTint)
+                            .frame(width: 24, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("dock-security-badge")
+                    .accessibilityLabel("网站安全信息")
+                }
+
+                if isBrowsing && blockedCount > 0 {
+                    Button {
+                        performDockTap {
+                            session.recordActionUsage("blocking")
+                            session.showsBlockPanel = true
+                        }
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "shield.lefthalf.filled")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("\(blockedCount)")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(DesignTokens.accent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .accessibilityIdentifier("dock-block-badge")
+                    .accessibilityLabel("已拦截 \(blockedCount) 项内容")
+                }
+
                 Button {
-                    performDockTap { session.openSecurityPanel() }
+                    performDockTap(onBeginEditAddress)
                 } label: {
-                    Image(systemName: securitySymbolName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(securityTint)
-                        .frame(width: 22, height: 28)
+                    Text(addressLabel)
+                        .font(.system(size: 15, weight: isBrowsing ? .medium : .regular))
+                        .foregroundStyle(addressTextColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .frame(height: 40)
                         .contentShape(Rectangle())
                 }
-                .accessibilityIdentifier("dock-security-badge")
-                .accessibilityLabel("网站安全信息")
-            }
+                .accessibilityIdentifier("dock-address-pill")
+                .accessibilityLabel(isBrowsing ? "地址栏 \(addressLabel)" : "搜索或输入网址")
 
-            if isBrowsing && blockedCount > 0 {
-                Button {
-                    performDockTap {
-                        session.recordActionUsage("blocking")
-                        session.showsBlockPanel = true
+                if isBrowsing {
+                    Button {
+                        performDockTap { session.reloadOrStop() }
+                    } label: {
+                        Image(systemName: activeTab?.isLoading == true ? "xmark" : "arrow.clockwise")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(iconTint)
+                            .frame(width: 28, height: 34)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "shield.lefthook.filled")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("\(blockedCount)")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(DesignTokens.accentStrong)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(DesignTokens.accentStrong.opacity(0.12), in: Capsule())
+                    .accessibilityIdentifier("nav-reload")
+                    .accessibilityLabel(activeTab?.isLoading == true ? "停止加载" : "刷新")
                 }
-                .accessibilityIdentifier("dock-block-badge")
-                .accessibilityLabel("已拦截 \(blockedCount) 项内容")
             }
+            .padding(.horizontal, 10)
 
-            Button {
-                performDockTap(onBeginEditAddress)
-            } label: {
-                Text(addressLabel)
-                    .font(.system(size: 14, weight: isBrowsing ? .medium : .regular))
-                    .foregroundStyle(addressTextColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: isBrowsing ? .leading : .center)
-                    .frame(height: 36)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityIdentifier("dock-address-pill")
-            .accessibilityLabel(isBrowsing ? "地址栏 \(addressLabel)" : "搜索或输入网址")
-
-            if isBrowsing {
-                Button {
-                    performDockTap { session.reloadOrStop() }
-                } label: {
-                    Image(systemName: activeTab?.isLoading == true ? "xmark" : "arrow.clockwise")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DesignTokens.dockIcon)
-                        .frame(width: 28, height: 34)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("nav-reload")
-                .accessibilityLabel(activeTab?.isLoading == true ? "停止加载" : "刷新")
+            if session.tabs.count > 1 && session.settings.gesturesEnabled && session.settings.gestureTabSwitchEnabled {
+                tabSwipeIndicator
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 38)
-        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        .frame(height: 44)
+        .background(
+            usesHomeColors ? DesignTokens.homeChromeBackground : DesignTokens.surfacePanel,
+            in: Capsule()
+        )
+        .overlay(
+            Capsule()
+                .stroke(
+                    usesHomeColors ? DesignTokens.homeControlBorder : DesignTokens.border,
+                    lineWidth: 1
+                )
+        )
+        .shadow(
+            color: usesHomeColors ? .clear : DesignTokens.shadowSoft,
+            radius: 8,
+            y: 2
+        )
         .contextMenu {
             Button {
                 session.visitClipboardLink()
@@ -286,17 +330,16 @@ struct BrowserDockView: View {
         Button {
             performDockTap { session.toggleTabOverview() }
         } label: {
-            Text("\(session.tabs.count)")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+            Text(session.tabs.count > 99 ? ":)" : "\(session.tabs.count)")
+                .font(.system(size: session.tabs.count > 9 ? 11 : 12, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(DesignTokens.dockIcon)
-                .frame(minWidth: 22, minHeight: 22)
-                .padding(.horizontal, 3)
+                .foregroundStyle(iconTint)
+                .frame(width: 24, height: 24)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(DesignTokens.dockIcon, lineWidth: 1.6)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(iconTint, lineWidth: 1.6)
                 )
-                .frame(width: 36, height: 38)
+                .frame(width: 36, height: 42)
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier("tab-launcher")
@@ -310,10 +353,10 @@ struct BrowserDockView: View {
         Button {
             performDockTap(onOpenActions)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(DesignTokens.dockIcon)
-                .frame(width: 34, height: 38)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(iconTint)
+                .frame(width: 34, height: 42)
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier("page-actions")
@@ -347,20 +390,18 @@ struct BrowserDockView: View {
         switch activeTab?.securityState ?? .unknown {
         case .secure:
             return DesignTokens.accentStrong
-        case .certificateError:
+        case .certificateError, .insecure:
             return DesignTokens.danger
-        case .insecure:
-            return .orange
         case .unknown:
-            return DesignTokens.dockIcon
+            return iconTint
         }
     }
 
     private var addressTextColor: Color {
         if !isBrowsing {
-            return DesignTokens.textSecondary
+            return usesHomeColors ? DesignTokens.homeTextPrimary : DesignTokens.textSecondary
         }
-        if activeTab?.loadError != .none || activeTab?.securityState == .certificateError {
+        if let activeTab, activeTab.loadError != .none || activeTab.securityState == .certificateError {
             return DesignTokens.danger
         }
         return DesignTokens.textPrimary
@@ -391,13 +432,12 @@ struct CollapsedDockPill: View {
             }
             .padding(.horizontal, 14)
             .frame(height: 30)
-            .background(.ultraThinMaterial, in: Capsule())
             .background(DesignTokens.capsuleBackground, in: Capsule())
             .overlay(
                 Capsule()
-                    .stroke(DesignTokens.border, lineWidth: 0.8)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+            .shadow(color: DesignTokens.shadowSoft, radius: 8, y: 2)
         }
         .gesture(
             DragGesture(minimumDistance: 12)
@@ -428,10 +468,8 @@ struct CollapsedDockPill: View {
         switch tab?.securityState ?? .unknown {
         case .secure:
             return DesignTokens.accentStrong
-        case .certificateError:
+        case .certificateError, .insecure:
             return DesignTokens.danger
-        case .insecure:
-            return .orange
         case .unknown:
             return DesignTokens.textSecondary
         }

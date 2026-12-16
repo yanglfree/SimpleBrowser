@@ -24,6 +24,8 @@ struct OfflineArticleReader: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.scrollView.delegate = context.coordinator
         webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
         context.coordinator.loadedArticleID = article.id
         webView.loadFileURL(fileURL, allowingReadAccessTo: fileURL.deletingLastPathComponent())
         return webView

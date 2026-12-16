@@ -14,47 +14,71 @@ struct PermissionSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer()
+                Capsule()
+                    .fill(DesignTokens.handle)
+                    .frame(width: 36, height: 4)
+                    .accessibilityHidden(true)
+                Spacer()
+            }
+            .padding(.bottom, 12)
+
             Text("网站权限")
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(DesignTokens.textPrimary)
+
             Text(prompt.origin)
                 .font(.system(size: 14))
                 .foregroundStyle(DesignTokens.accent)
                 .lineLimit(1)
                 .padding(.top, 8)
+
             Text("该网站想使用下列功能。允许后才会向系统申请相应权限。")
                 .font(.system(size: 14))
                 .foregroundStyle(DesignTokens.textSecondary)
-                .padding(.top, 14)
+                .lineSpacing(3)
+                .padding(.top, 12)
+
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(prompt.kinds, id: \.self) { kind in
+                ForEach(Array(prompt.kinds.enumerated()), id: \.element) { index, kind in
+                    if index > 0 {
+                        HarmonyRowDivider()
+                    }
                     Text(kind.label)
                         .font(.system(size: 15))
                         .foregroundStyle(DesignTokens.textPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(DesignTokens.border).frame(height: 1)
-                        }
+                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
                 }
             }
             .padding(.top, 12)
+
             HStack(spacing: 12) {
-                Button("拒绝", action: onDeny)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .accessibilityIdentifier("permission-deny")
-                Button("允许", action: onAllow)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(.white)
-                    .background(DesignTokens.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .accessibilityIdentifier("permission-allow")
+                HarmonySecondaryButton(
+                    title: "拒绝",
+                    role: .standard,
+                    height: 48,
+                    cornerRadius: 16,
+                    action: onDeny
+                )
+                .accessibilityIdentifier("permission-deny")
+
+                HarmonyPrimaryButton(
+                    title: "允许",
+                    height: 48,
+                    cornerRadius: 16,
+                    action: onAllow
+                )
+                .accessibilityIdentifier("permission-allow")
             }
-            .font(.system(size: 15))
-            .foregroundStyle(DesignTokens.textPrimary)
             .padding(.top, 20)
         }
-        .padding(20)
-        .background(DesignTokens.surfacePanel)
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(DesignTokens.surfacePanel.ignoresSafeArea())
+        .presentationBackground(DesignTokens.surfacePanel)
         .accessibilityIdentifier("permission-sheet")
     }
 }

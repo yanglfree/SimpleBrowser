@@ -16,48 +16,102 @@ struct ArticleLibrarySheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
+                HarmonySheetHeader(
+                    title: "离线文章",
+                    showsBackArrow: true,
+                    showsBottomDivider: true,
+                    closeAccessibilityLabel: "完成",
+                    onClose: { dismiss() }
+                ) {
+                    HStack(spacing: 10) {
+                        Text("\(articles.count)")
+                            .font(.system(size: 14))
+                            .monospacedDigit()
+                            .foregroundStyle(DesignTokens.textSecondary)
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isImportExpanded.toggle()
+                                if isImportExpanded {
+                                    importErrorMessage = nil
+                                }
+                            }
+                        } label: {
+                            Image(systemName: isImportExpanded ? "link.badge.plus" : "plus")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(isImportExpanded ? DesignTokens.accentForeground : DesignTokens.textPrimary)
+                                .frame(width: 34, height: 34)
+                                .background(
+                                    isImportExpanded ? DesignTokens.accentFill : DesignTokens.surfaceSubtle,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("导入网址")
+                        .accessibilityIdentifier("article-add-link")
+                    }
+                }
+
                 if isImportExpanded {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
                             TextField("输入文章网址 (http/https)", text: $importURL)
-                                .textFieldStyle(.roundedBorder)
                                 .keyboardType(.URL)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
+                                .harmonyInputField(height: 42, cornerRadius: 12)
                                 .accessibilityIdentifier("article-import-url-input")
-                            Button("导入") {
+
+                            HarmonyPrimaryButton(
+                                title: "导入",
+                                isDisabled: importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                height: 42,
+                                cornerRadius: 12,
+                                maxWidth: nil
+                            ) {
                                 submitImport()
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(DesignTokens.accent)
-                            .disabled(importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityIdentifier("article-import-submit-button")
                         }
                         if let error = importErrorMessage {
                             Text(error)
-                                .font(.caption)
-                                .foregroundStyle(.red)
+                                .font(.system(size: 12))
+                                .foregroundStyle(DesignTokens.danger)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(DesignTokens.surfaceSubtle)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(DesignTokens.surfacePanel)
                     .transition(.move(edge: .top).combined(with: .opacity))
+
+                    HarmonyRowDivider()
                 }
 
-                Picker("筛选", selection: $scope) {
-                    ForEach(ArticleFilterScope.allCases) { item in
-                        Text(item.label).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
+                HarmonySearchField(
+                    text: $query,
+                    placeholder: "搜索正文、笔记或标签",
+                    height: 42,
+                    cornerRadius: 12
+                )
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+
+                HarmonySegmentedControl(
+                    selection: $scope,
+                    options: ArticleFilterScope.allCases.map {
+                        HarmonySegmentedOption(value: $0, title: $0.label)
+                    },
+                    style: .accent,
+                    height: 40
+                )
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
                 .accessibilityIdentifier("article-scope-filter")
 
                 if !allTags.isEmpty || !allTopics.isEmpty {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         if !allTags.isEmpty {
                             Menu {
                                 Button("所有标签") { selectedTag = "" }
@@ -65,16 +119,12 @@ struct ArticleLibrarySheet: View {
                                     Button(tag) { selectedTag = tag }
                                 }
                             } label: {
-                                HStack(spacing: 4) {
-                                    Text(selectedTag.isEmpty ? "标签" : selectedTag)
-                                    Image(systemName: "chevron.down").font(.caption2)
-                                }
-                                .font(.subheadline)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(selectedTag.isEmpty ? DesignTokens.surfaceSubtle : DesignTokens.accent.opacity(0.15), in: Capsule())
-                                .foregroundStyle(selectedTag.isEmpty ? DesignTokens.textPrimary : DesignTokens.accent)
+                                filterMenuPill(
+                                    title: selectedTag.isEmpty ? "标签" : selectedTag,
+                                    isActive: !selectedTag.isEmpty
+                                )
                             }
+                            .tint(DesignTokens.accent)
                             .accessibilityIdentifier("article-tag-filter")
                         }
 
@@ -85,16 +135,12 @@ struct ArticleLibrarySheet: View {
                                     Button(topic) { selectedTopic = topic }
                                 }
                             } label: {
-                                HStack(spacing: 4) {
-                                    Text(selectedTopic.isEmpty ? "主题" : selectedTopic)
-                                    Image(systemName: "chevron.down").font(.caption2)
-                                }
-                                .font(.subheadline)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(selectedTopic.isEmpty ? DesignTokens.surfaceSubtle : DesignTokens.accent.opacity(0.15), in: Capsule())
-                                .foregroundStyle(selectedTopic.isEmpty ? DesignTokens.textPrimary : DesignTokens.accent)
+                                filterMenuPill(
+                                    title: selectedTopic.isEmpty ? "主题" : selectedTopic,
+                                    isActive: !selectedTopic.isEmpty
+                                )
                             }
+                            .tint(DesignTokens.accent)
                             .accessibilityIdentifier("article-topic-filter")
                         }
 
@@ -105,98 +151,87 @@ struct ArticleLibrarySheet: View {
                                 selectedTag = ""
                                 selectedTopic = ""
                             }
-                            .font(.caption)
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(DesignTokens.textSecondary)
+                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
                 }
 
                 if !session.pro.isPro {
                     Text("已保存内容可继续阅读和导出，新增或更新文章需要 Pro。")
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(DesignTokens.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 20)
                         .padding(.bottom, 8)
                         .accessibilityIdentifier("article-non-pro-retention")
                 }
 
-                Divider()
+                HarmonyRowDivider()
 
                 Group {
                     if articles.isEmpty {
                         let empty = emptyStateInfo
-                        ContentUnavailableView(
-                            empty.title,
+                        HarmonyEmptyState(
+                            title: empty.title,
                             systemImage: empty.systemImage,
-                            description: Text(empty.description)
+                            message: empty.description
                         )
                     } else {
-                        List(articles) { article in
-                            NavigationLink(value: article.id) {
-                                ArticleRow(article: article)
-                            }
-                            .accessibilityIdentifier("article-row-\(article.id)")
-                            .swipeActions(edge: .trailing) {
-                                Button("删除", role: .destructive) { deletion = article }
-                                if article.isFailed {
-                                    Button("重试") {
-                                        session.retryArticleCapture(article)
-                                    }
-                                    .tint(DesignTokens.accent)
-                                    Button("原网页") {
-                                        session.openArticleSource(article)
-                                    }
-                                } else {
-                                    Button(article.archived ? "恢复" : "归档") {
-                                        session.articles.setArchived(article.id, archived: !article.archived)
-                                    }
-                                    .tint(DesignTokens.accent)
-                                    Button("原网页") {
-                                        session.openArticleSource(article)
-                                    }
-                                    if article.quality == .partial {
-                                        Button("重试图片") {
+                        List {
+                            ForEach(Array(articles.enumerated()), id: \.element.id) { index, article in
+                                NavigationLink(value: article.id) {
+                                    ArticleRow(article: article)
+                                }
+                                .accessibilityIdentifier("article-row-\(article.id)")
+                                .harmonyListRow(
+                                    isLast: index == articles.count - 1,
+                                    background: DesignTokens.pageBackground,
+                                    horizontalInset: 20
+                                )
+                                .swipeActions(edge: .trailing) {
+                                    Button("删除", role: .destructive) { deletion = article }
+                                    if article.isFailed {
+                                        Button("重试") {
                                             session.retryArticleCapture(article)
                                         }
                                         .tint(DesignTokens.accent)
+                                        Button("原网页") {
+                                            session.openArticleSource(article)
+                                        }
+                                        .tint(DesignTokens.textSecondary)
+                                    } else {
+                                        Button(article.archived ? "恢复" : "归档") {
+                                            session.articles.setArchived(article.id, archived: !article.archived)
+                                        }
+                                        .tint(DesignTokens.accent)
+                                        Button("原网页") {
+                                            session.openArticleSource(article)
+                                        }
+                                        .tint(DesignTokens.textSecondary)
+                                        if article.quality == .partial {
+                                            Button("重试图片") {
+                                                session.retryArticleCapture(article)
+                                            }
+                                            .tint(DesignTokens.accent)
+                                        }
                                     }
                                 }
                             }
                         }
-                        .listStyle(.plain)
+                        .harmonyThemedList()
                     }
                 }
             }
             .frame(maxWidth: 720, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DesignTokens.pageBackground)
-            .navigationTitle("离线文章")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "搜索正文、笔记或标签")
+            .background(DesignTokens.pageBackground.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
                 ArticleDetailView(articleID: id)
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            isImportExpanded.toggle()
-                            if isImportExpanded {
-                                importErrorMessage = nil
-                            }
-                        }
-                    } label: {
-                        Image(systemName: isImportExpanded ? "link.badge.plus" : "plus")
-                    }
-                    .accessibilityLabel("导入网址")
-                    .accessibilityIdentifier("article-add-link")
-                }
             }
         }
         .alert("删除离线文章？", isPresented: Binding(
@@ -216,6 +251,29 @@ struct ArticleLibrarySheet: View {
             consumePendingSelection()
         }
         .accessibilityIdentifier("article-library-sheet")
+    }
+
+    private func filterMenuPill(title: String, isActive: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+        }
+        .foregroundStyle(isActive ? DesignTokens.accentForeground : DesignTokens.textPrimary)
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(
+            isActive ? DesignTokens.accentFill : DesignTokens.surfaceSubtle,
+            in: Capsule()
+        )
+        .overlay {
+            if !isActive {
+                Capsule()
+                    .stroke(DesignTokens.border, lineWidth: 1)
+            }
+        }
     }
 
     private var allTags: [String] {
@@ -294,31 +352,32 @@ private struct ArticleRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
+            HStack(spacing: 6) {
                 if article.isFailed {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.subheadline)
+                        .foregroundStyle(DesignTokens.danger)
+                        .font(.system(size: 14))
                 }
                 Text(article.title.isEmpty ? URLPolicy.displayHost(article.sourceUrl) : article.title)
-                    .font(.headline)
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(article.isFailed ? DesignTokens.textSecondary : DesignTokens.textPrimary)
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 if article.quality == .partial {
                     Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.textSecondary)
                         .accessibilityLabel("部分内容")
                 }
             }
             if article.isFailed {
                 Text(article.failureMessage.isEmpty ? article.failure.displayName : article.failureMessage)
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.danger)
                     .lineLimit(2)
             } else {
                 Text(article.excerpt)
-                    .font(.subheadline)
+                    .font(.system(size: 13.5))
                     .foregroundStyle(DesignTokens.textSecondary)
                     .lineLimit(2)
             }
@@ -328,17 +387,17 @@ private struct ArticleRow: View {
                 if !article.topics.isEmpty { Text(article.topics.prefix(2).joined(separator: " · ")) }
                 if article.archived {
                     Text("已归档")
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 3))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
                 Spacer()
                 Text(article.updatedAt.formattedRelative)
             }
-            .font(.caption)
+            .font(.system(size: 12))
             .foregroundStyle(DesignTokens.textSecondary)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 12)
     }
 }
 
@@ -357,21 +416,23 @@ struct ArticleDetailView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            Group {
-                if let article, !article.isFailed, let fileURL = session.articles.htmlURL(for: article) {
-                    detailSurface(article: article, fileURL: fileURL, width: proxy.size.width)
-                        .navigationTitle(article.title)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { detailToolbar(article, width: proxy.size.width) }
-                } else if let article {
-                    failedSurface(article: article)
-                        .navigationTitle(article.title.isEmpty ? URLPolicy.displayHost(article.sourceUrl) : article.title)
-                        .navigationBarTitleDisplayMode(.inline)
-                } else {
-                    ContentUnavailableView("文章文件不可用", systemImage: "doc.badge.ellipsis")
+            VStack(spacing: 0) {
+                detailHeader(width: proxy.size.width)
+
+                Group {
+                    if let article, !article.isFailed, let fileURL = session.articles.htmlURL(for: article) {
+                        detailSurface(article: article, fileURL: fileURL, width: proxy.size.width)
+                    } else if let article {
+                        failedSurface(article: article)
+                    } else {
+                        HarmonyEmptyState(title: "文章文件不可用", systemImage: "doc.badge.ellipsis")
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .background(DesignTokens.pageBackground.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $editorArticle) { article in
             ArticleEditorSheet(
                 article: article,
@@ -392,6 +453,122 @@ struct ArticleDetailView: View {
             get: { !highlightLocateNotice.isEmpty },
             set: { if !$0 { highlightLocateNotice = "" } }
         )) { Button("好", role: .cancel) {} } message: { Text(highlightLocateNotice) }
+    }
+
+    private func detailHeader(width: CGFloat) -> some View {
+        let headerTitle: String
+        if let article {
+            if article.isFailed {
+                headerTitle = article.title.isEmpty ? URLPolicy.displayHost(article.sourceUrl) : article.title
+            } else {
+                headerTitle = article.title.isEmpty ? "离线文章" : article.title
+            }
+        } else {
+            headerTitle = "离线文章"
+        }
+
+        return HarmonySheetHeader(
+            title: headerTitle,
+            titleSize: 18,
+            showsBackArrow: true,
+            showsBottomDivider: true,
+            closeAccessibilityLabel: "返回",
+            onClose: { dismiss() }
+        ) {
+            if let article, !article.isFailed {
+                HStack(spacing: 8) {
+                    if AdaptiveWorkspacePolicy.articleWorkbenchMode(width: Double(width)) == .switchableInspector {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) { inspectorRequested.toggle() }
+                        } label: {
+                            Image(systemName: "sidebar.trailing")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(inspectorRequested ? DesignTokens.accentForeground : DesignTokens.accent)
+                                .frame(width: 32, height: 32)
+                                .background(
+                                    inspectorRequested ? DesignTokens.accentFill : DesignTokens.surfaceSubtle,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(inspectorRequested ? "隐藏文章检查器" : "显示文章检查器")
+                        .accessibilityIdentifier("article-inspector-toggle")
+                    }
+
+                    Button {
+                        editorArticle = article
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(DesignTokens.accent)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                DesignTokens.surfaceSubtle,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("编辑文章信息")
+                    .accessibilityIdentifier("article-edit")
+
+                    Menu {
+                        ForEach(ArticleExportFormat.allCases) { format in
+                            Button("导出 \(format.rawValue)") { export(article, format: format) }
+                        }
+                        if !session.pro.isPro {
+                            Text("已保存内容可继续阅读和导出，新增或更新文章需要 Pro。")
+                                .accessibilityIdentifier("article-non-pro-retention")
+                        }
+
+                        Divider()
+                        Button("打开原网页") {
+                            session.openArticleSource(article)
+                        }
+                        Button(article.archived ? "移出归档" : "归档") {
+                            session.articles.setArchived(article.id, archived: !article.archived)
+                            if !article.archived { dismiss() }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(DesignTokens.textPrimary)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                DesignTokens.surfaceSubtle,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .tint(DesignTokens.accent)
+                    .accessibilityLabel("更多操作")
+                }
+            } else if let article {
+                Button(role: .destructive) {
+                    session.articleTombstones = ArticlePolicy.recordingTombstone(
+                        for: article,
+                        in: session.articleTombstones,
+                        retentionSeconds: CloudSyncEngine.tombstoneRetentionSeconds
+                    )
+                    session.persistLibrary()
+                    session.articles.remove(article.id)
+                    dismiss()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(DesignTokens.danger)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            DesignTokens.surfaceSubtle,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除")
+            }
+        }
     }
 
     private func detailSurface(article: SavedArticle, fileURL: URL, width: CGFloat) -> some View {
@@ -424,42 +601,60 @@ struct ArticleDetailView: View {
             .ignoresSafeArea(edges: .bottom)
             .safeAreaInset(edge: .bottom) {
                 if selection != nil {
-                    Button {
-                        guard let selection else { return }
-                        session.articles.addHighlight(article.id, selection: selection)
-                        self.selection = nil
-                    } label: {
-                        Label("高亮所选内容", systemImage: "highlighter")
-                            .frame(maxWidth: .infinity)
+                    VStack(spacing: 0) {
+                        HarmonyRowDivider()
+                        Button {
+                            guard let selection else { return }
+                            session.articles.addHighlight(article.id, selection: selection)
+                            self.selection = nil
+                        } label: {
+                            Label("高亮所选内容", systemImage: "highlighter")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(DesignTokens.accentForeground)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
+                                .background(
+                                    DesignTokens.accentFill,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .accessibilityIdentifier("article-add-highlight")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(DesignTokens.accent)
-                    .padding(12)
-                    .background(.ultraThinMaterial)
-                    .accessibilityIdentifier("article-add-highlight")
+                    .background(DesignTokens.surfacePanel)
+                    .shadow(color: DesignTokens.shadowSoft, radius: 8, y: -2)
                 }
             }
 
             if showsInspector {
-                if !session.pro.isPro {
-                    Text("已保存内容可继续阅读和导出，新增或更新文章需要 Pro。")
-                        .font(.caption)
-                        .foregroundStyle(DesignTokens.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                        .accessibilityIdentifier("article-non-pro-retention")
-                }
+                Rectangle()
+                    .fill(DesignTokens.border)
+                    .frame(width: 1)
 
-                Divider()
-                ArticleInspectorPane(
-                    article: article,
-                    onEdit: { editorArticle = article },
-                    onLocateHighlight: { id in
-                        locateHighlight(id)
+                VStack(spacing: 0) {
+                    if !session.pro.isPro {
+                        Text("已保存内容可继续阅读和导出，新增或更新文章需要 Pro。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DesignTokens.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 12)
+                            .accessibilityIdentifier("article-non-pro-retention")
                     }
-                )
+
+                    ArticleInspectorPane(
+                        article: article,
+                        onEdit: { editorArticle = article },
+                        onLocateHighlight: { id in
+                            locateHighlight(id)
+                        }
+                    )
+                }
                 .frame(width: CGFloat(AdaptiveWorkspacePolicy.articleInspectorWidth))
+                .background(DesignTokens.surfacePanel)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -467,78 +662,34 @@ struct ArticleDetailView: View {
         .accessibilityIdentifier("article-workbench")
     }
 
-    @ToolbarContentBuilder
-    private func detailToolbar(_ article: SavedArticle, width: CGFloat) -> some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if AdaptiveWorkspacePolicy.articleWorkbenchMode(width: Double(width)) == .switchableInspector {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { inspectorRequested.toggle() }
-                } label: {
-                    Image(systemName: "sidebar.trailing")
-                }
-                .accessibilityLabel(inspectorRequested ? "隐藏文章检查器" : "显示文章检查器")
-                .accessibilityIdentifier("article-inspector-toggle")
-            }
-            Button { editorArticle = article } label: { Image(systemName: "square.and.pencil") }
-                .accessibilityLabel("编辑文章信息")
-                .accessibilityIdentifier("article-edit")
-            Menu {
-                ForEach(ArticleExportFormat.allCases) { format in
-                    Button("导出 \(format.rawValue)") { export(article, format: format) }
-                }
-                if !session.pro.isPro {
-                    Text("已保存内容可继续阅读和导出，新增或更新文章需要 Pro。")
-                        .font(.caption)
-                        .foregroundStyle(DesignTokens.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                        .accessibilityIdentifier("article-non-pro-retention")
-                }
-
-                Divider()
-                Button("打开原网页") {
-                    session.openArticleSource(article)
-                }
-                Button(article.archived ? "移出归档" : "归档") {
-                    session.articles.setArchived(article.id, archived: !article.archived)
-                    if !article.archived { dismiss() }
-                }
-            } label: { Image(systemName: "ellipsis.circle") }
-        }
-    }
-
     private func failedSurface(article: SavedArticle) -> some View {
         VStack(spacing: 16) {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 48))
-                .foregroundStyle(.orange)
+                .font(.system(size: 44))
+                .foregroundStyle(DesignTokens.danger)
             Text(article.title.isEmpty ? URLPolicy.displayHost(article.sourceUrl) : article.title)
-                .font(.title3.weight(.medium))
+                .font(.system(size: 19, weight: .medium))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(DesignTokens.textPrimary)
             Text(article.failureMessage.isEmpty ? article.failure.displayName : article.failureMessage)
-                .font(.subheadline)
+                .font(.system(size: 14))
                 .foregroundStyle(DesignTokens.textSecondary)
                 .multilineTextAlignment(.center)
             Text(article.sourceUrl)
-                .font(.caption)
+                .font(.system(size: 12))
                 .foregroundStyle(DesignTokens.textSecondary)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-            HStack(spacing: 16) {
-                Button("重试保存") {
+            HStack(spacing: 12) {
+                HarmonyPrimaryButton(title: "重试保存", height: 42, cornerRadius: 12, maxWidth: nil) {
                     session.retryArticleCapture(article)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(DesignTokens.accent)
                 .accessibilityIdentifier("article-failed-retry")
 
-                Button("打开原网页") {
+                HarmonySecondaryButton(title: "打开原网页", role: .outline, height: 42, cornerRadius: 12, maxWidth: nil) {
                     session.openArticleSource(article)
                 }
-                .buttonStyle(.bordered)
                 .accessibilityIdentifier("article-failed-open-source")
             }
             .padding(.top, 8)
@@ -547,20 +698,6 @@ struct ArticleDetailView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DesignTokens.pageBackground)
-        .toolbar {
-            ToolbarItem(placement: .destructiveAction) {
-                Button("删除", role: .destructive) {
-                    session.articleTombstones = ArticlePolicy.recordingTombstone(
-                        for: article,
-                        in: session.articleTombstones,
-                        retentionSeconds: CloudSyncEngine.tombstoneRetentionSeconds
-                    )
-                    session.persistLibrary()
-                    session.articles.remove(article.id)
-                    dismiss()
-                }
-            }
-        }
     }
 
     private var article: SavedArticle? {
@@ -594,10 +731,14 @@ private struct ArticleInspectorPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("文章检查器").font(.headline)
+                    Text("文章检查器")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.textPrimary)
                     Spacer()
                     Button("编辑", action: onEdit)
-                        .font(.subheadline)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(DesignTokens.accent)
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("article-inspector-edit")
                 }
 
@@ -605,6 +746,7 @@ private struct ArticleInspectorPane: View {
                     Text(URLPolicy.displayHost(article.sourceUrl))
                     if !article.author.isEmpty { Text(article.author) }
                     Text(article.updatedAt.formattedRelative)
+                        .foregroundStyle(DesignTokens.textSecondary)
                 }
 
                 inspectorSection("标签") {
@@ -618,23 +760,27 @@ private struct ArticleInspectorPane: View {
                 inspectorSection("笔记") {
                     HStack(spacing: 8) {
                         TextField("添加笔记…", text: $newNoteText)
-                            .textFieldStyle(.roundedBorder)
+                            .harmonyInputField(height: 40, cornerRadius: 10, horizontalPadding: 12)
                             .accessibilityIdentifier("article-inspector-add-note-input")
-                        Button("添加") {
+
+                        HarmonyPrimaryButton(
+                            title: "添加",
+                            isDisabled: newNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            height: 40,
+                            cornerRadius: 10,
+                            maxWidth: nil
+                        ) {
                             let trimmed = newNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !trimmed.isEmpty else { return }
                             session.articles.addNote(article.id, text: trimmed)
                             newNoteText = ""
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(DesignTokens.accent)
-                        .disabled(newNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("article-inspector-add-note-button")
                     }
 
                     if currentArticle.notes.isEmpty {
                         Text("尚未添加笔记")
-                            .font(.caption)
+                            .font(.system(size: 12.5))
                             .foregroundStyle(DesignTokens.textSecondary)
                     } else {
                         VStack(spacing: 8) {
@@ -642,29 +788,44 @@ private struct ArticleInspectorPane: View {
                                 VStack(alignment: .leading, spacing: 6) {
                                     if editingNoteID == note.id {
                                         TextEditor(text: $editingNoteText)
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(DesignTokens.textPrimary)
+                                            .scrollContentBackground(.hidden)
                                             .frame(minHeight: 60)
-                                            .padding(4)
-                                            .background(DesignTokens.pageBackground, in: RoundedRectangle(cornerRadius: 8))
-                                        HStack {
-                                            Button("取消") {
+                                            .padding(6)
+                                            .background(
+                                                DesignTokens.pageBackground,
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            )
+                                        HStack(spacing: 8) {
+                                            HarmonySecondaryButton(
+                                                title: "取消",
+                                                role: .standard,
+                                                height: 32,
+                                                cornerRadius: 8,
+                                                maxWidth: nil
+                                            ) {
                                                 editingNoteID = nil
                                                 editingNoteText = ""
                                             }
-                                            .font(.caption)
                                             Spacer()
-                                            Button("保存") {
+                                            HarmonyPrimaryButton(
+                                                title: "保存",
+                                                isDisabled: editingNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                                height: 32,
+                                                cornerRadius: 8,
+                                                maxWidth: nil
+                                            ) {
                                                 session.articles.updateNote(article.id, noteID: note.id, text: editingNoteText)
                                                 editingNoteID = nil
                                                 editingNoteText = ""
                                             }
-                                            .font(.caption)
-                                            .buttonStyle(.borderedProminent)
-                                            .tint(DesignTokens.accent)
                                         }
                                     } else {
                                         HStack(alignment: .top) {
                                             Text(note.text)
-                                                .font(.subheadline)
+                                                .font(.system(size: 14))
+                                                .foregroundStyle(DesignTokens.textPrimary)
                                                 .textSelection(.enabled)
                                                 .frame(maxWidth: .infinity, alignment: .leading)
                                             Menu {
@@ -680,15 +841,19 @@ private struct ArticleInspectorPane: View {
                                                     .padding(4)
                                                     .foregroundStyle(DesignTokens.textSecondary)
                                             }
+                                            .tint(DesignTokens.accent)
                                         }
                                         Text(note.updatedAt.formattedRelative)
-                                            .font(.caption2)
+                                            .font(.system(size: 11.5))
                                             .foregroundStyle(DesignTokens.textSecondary)
                                     }
                                 }
                                 .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10))
+                                .background(
+                                    DesignTokens.surfaceSubtle,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
                             }
                         }
                     }
@@ -697,7 +862,7 @@ private struct ArticleInspectorPane: View {
                 inspectorSection("高亮") {
                     if currentArticle.highlights.isEmpty {
                         Text("在正文中长按划选文字以添加高亮")
-                            .font(.caption)
+                            .font(.system(size: 12.5))
                             .foregroundStyle(DesignTokens.textSecondary)
                     } else {
                         VStack(spacing: 8) {
@@ -707,7 +872,7 @@ private struct ArticleInspectorPane: View {
                                         onLocateHighlight(highlight.id)
                                     } label: {
                                         Text("“\(highlight.quote)”")
-                                            .font(.subheadline)
+                                            .font(.system(size: 14))
                                             .multilineTextAlignment(.leading)
                                             .foregroundStyle(DesignTokens.textPrimary)
                                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -718,15 +883,18 @@ private struct ArticleInspectorPane: View {
                                         session.articles.removeHighlight(article.id, highlightID: highlight.id)
                                     } label: {
                                         Image(systemName: "trash")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(DesignTokens.danger)
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel("删除高亮")
                                 }
                                 .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10))
+                                .background(
+                                    DesignTokens.surfaceSubtle,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
                             }
                         }
                     }
@@ -748,11 +916,10 @@ private struct ArticleInspectorPane: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(DesignTokens.textSecondary)
-                .textCase(.uppercase)
             content()
-                .font(.subheadline)
+                .font(.system(size: 14))
                 .foregroundStyle(DesignTokens.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -762,11 +929,15 @@ private struct ArticleInspectorPane: View {
     private func labelFlow(_ labels: [String], emptyText: String) -> some View {
         if labels.isEmpty {
             Text(emptyText)
+                .font(.system(size: 13))
+                .foregroundStyle(DesignTokens.textSecondary)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(labels, id: \.self) { label in
                     Text(label)
-                        .padding(.horizontal, 9)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(DesignTokens.accent)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(DesignTokens.surfaceSubtle, in: Capsule())
                 }
@@ -799,126 +970,201 @@ struct ArticleEditorSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("整理") {
-                    TextField("标签，用逗号分隔", text: $tags)
-                        .accessibilityIdentifier("article-tags")
-                    TextField("主题，用逗号分隔", text: $topics)
-                        .accessibilityIdentifier("article-topics")
+        HarmonySheetScaffold(
+            title: "文章信息",
+            showsHandle: true,
+            showsBottomDivider: true,
+            closeAccessibilityLabel: "完成",
+            onClose: { dismiss() },
+            headerTrailing: {
+                Button {
+                    session.articles.updateMetadata(
+                        article.id,
+                        tags: split(tags),
+                        topics: split(topics)
+                    )
+                    dismiss()
+                } label: {
+                    Text("保存")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.accent)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 6)
                 }
-                Section("添加笔记") {
-                    HStack {
-                        TextField("新笔记内容…", text: $newNoteText)
-                            .accessibilityIdentifier("article-new-note")
-                        Button("添加") {
-                            let trimmed = newNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else { return }
-                            session.articles.addNote(article.id, text: trimmed)
-                            newNoteText = ""
-                        }
-                        .disabled(newNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-                if !currentArticle.notes.isEmpty {
-                    Section("笔记列表") {
-                        ForEach(currentArticle.notes) { note in
-                            if editingNoteID == note.id {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    TextEditor(text: $editingNoteText)
-                                        .frame(minHeight: 68)
-                                        .accessibilityIdentifier("article-editor-note-input-\(note.id)")
-                                    HStack {
-                                        Button("取消") {
-                                            editingNoteID = nil
-                                            editingNoteText = ""
-                                        }
-                                        .font(.caption)
-                                        Spacer()
-                                        Button("保存") {
-                                            session.articles.updateNote(article.id, noteID: note.id, text: editingNoteText)
-                                            editingNoteID = nil
-                                            editingNoteText = ""
-                                        }
-                                        .font(.caption)
-                                        .buttonStyle(.borderedProminent)
-                                        .tint(DesignTokens.accent)
-                                        .disabled(editingNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                        .accessibilityIdentifier("article-editor-note-save-\(note.id)")
-                                    }
-                                }
-                            } else {
-                                HStack(alignment: .top, spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(note.text)
-                                        Text(note.updatedAt.formattedRelative)
-                                            .font(.caption2)
-                                            .foregroundStyle(DesignTokens.textSecondary)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    Button("编辑") {
-                                        editingNoteID = note.id
-                                        editingNoteText = note.text
-                                    }
-                                    .font(.caption)
-                                    .accessibilityIdentifier("article-editor-edit-note-\(note.id)")
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button("删除", role: .destructive) {
-                                        session.articles.removeNote(article.id, noteID: note.id)
-                                    }
-                                    Button("编辑") {
-                                        editingNoteID = note.id
-                                        editingNoteText = note.text
-                                    }
-                                    .tint(DesignTokens.accent)
-                                }
-                            }
-                        }
-                    }
-                }
-                if !currentArticle.highlights.isEmpty {
-                    Section("高亮列表") {
-                        ForEach(currentArticle.highlights) { highlight in
-                            Button {
-                                onLocateHighlight?(highlight.id)
-                                dismiss()
-                            } label: {
-                                HStack {
-                                    Text("“\(highlight.quote)”")
-                                        .foregroundStyle(DesignTokens.textPrimary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    if onLocateHighlight != nil {
-                                        Image(systemName: "arrow.up.right.circle")
-                                            .foregroundStyle(DesignTokens.accent)
-                                    }
-                                }
-                            }
-                            .accessibilityIdentifier("article-editor-locate-highlight-\(highlight.id)")
-                            .swipeActions(edge: .trailing) {
-                                Button("删除", role: .destructive) {
-                                    session.articles.removeHighlight(article.id, highlightID: highlight.id)
-                                }
-                            }
-                        }
-                    }
-                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("article-editor-save")
             }
-            .navigationTitle("文章信息")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        session.articles.updateMetadata(
-                            article.id,
-                            tags: split(tags),
-                            topics: split(topics)
-                        )
-                        dismiss()
+        ) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HarmonyGroupLabel("整理", topPadding: 14)
+                    HarmonySectionCard(cornerRadius: 16, horizontalPadding: 14, verticalPadding: 14) {
+                        VStack(spacing: 10) {
+                            TextField("标签，用逗号分隔", text: $tags)
+                                .harmonyInputField(height: 42, cornerRadius: 10)
+                                .accessibilityIdentifier("article-tags")
+
+                            TextField("主题，用逗号分隔", text: $topics)
+                                .harmonyInputField(height: 42, cornerRadius: 10)
+                                .accessibilityIdentifier("article-topics")
+                        }
                     }
-                    .accessibilityIdentifier("article-editor-save")
+
+                    HarmonyGroupLabel("添加笔记")
+                    HarmonySectionCard(cornerRadius: 16, horizontalPadding: 14, verticalPadding: 14) {
+                        HStack(spacing: 8) {
+                            TextField("新笔记内容…", text: $newNoteText)
+                                .harmonyInputField(height: 42, cornerRadius: 10)
+                                .accessibilityIdentifier("article-new-note")
+
+                            HarmonyPrimaryButton(
+                                title: "添加",
+                                isDisabled: newNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                height: 42,
+                                cornerRadius: 10,
+                                maxWidth: nil
+                            ) {
+                                let trimmed = newNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty else { return }
+                                session.articles.addNote(article.id, text: trimmed)
+                                newNoteText = ""
+                            }
+                        }
+                    }
+
+                    if !currentArticle.notes.isEmpty {
+                        HarmonyGroupLabel("笔记列表")
+                        HarmonySectionCard(cornerRadius: 16, horizontalPadding: 14, verticalPadding: 6) {
+                            ForEach(Array(currentArticle.notes.enumerated()), id: \.element.id) { index, note in
+                                if editingNoteID == note.id {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        TextEditor(text: $editingNoteText)
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(DesignTokens.textPrimary)
+                                            .scrollContentBackground(.hidden)
+                                            .frame(minHeight: 72)
+                                            .padding(8)
+                                            .background(
+                                                DesignTokens.surfaceSubtle,
+                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            )
+                                            .accessibilityIdentifier("article-editor-note-input-\(note.id)")
+
+                                        HStack(spacing: 10) {
+                                            HarmonySecondaryButton(
+                                                title: "取消",
+                                                role: .standard,
+                                                height: 36,
+                                                cornerRadius: 10,
+                                                maxWidth: nil
+                                            ) {
+                                                editingNoteID = nil
+                                                editingNoteText = ""
+                                            }
+                                            Spacer()
+                                            HarmonyPrimaryButton(
+                                                title: "保存",
+                                                isDisabled: editingNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                                height: 36,
+                                                cornerRadius: 10,
+                                                maxWidth: nil
+                                            ) {
+                                                session.articles.updateNote(article.id, noteID: note.id, text: editingNoteText)
+                                                editingNoteID = nil
+                                                editingNoteText = ""
+                                            }
+                                            .accessibilityIdentifier("article-editor-note-save-\(note.id)")
+                                        }
+                                    }
+                                    .padding(.vertical, 10)
+                                } else {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(note.text)
+                                                .font(.system(size: 14.5))
+                                                .foregroundStyle(DesignTokens.textPrimary)
+                                            Text(note.updatedAt.formattedRelative)
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(DesignTokens.textSecondary)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                                        HStack(spacing: 8) {
+                                            Button("编辑") {
+                                                editingNoteID = note.id
+                                                editingNoteText = note.text
+                                            }
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(DesignTokens.accent)
+                                            .buttonStyle(.plain)
+                                            .accessibilityIdentifier("article-editor-edit-note-\(note.id)")
+
+                                            Button("删除") {
+                                                session.articles.removeNote(article.id, noteID: note.id)
+                                            }
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(DesignTokens.danger)
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(.vertical, 10)
+                                }
+
+                                if index < currentArticle.notes.count - 1 {
+                                    HarmonyRowDivider()
+                                }
+                            }
+                        }
+                    }
+
+                    if !currentArticle.highlights.isEmpty {
+                        HarmonyGroupLabel("高亮列表")
+                        HarmonySectionCard(cornerRadius: 16, horizontalPadding: 14, verticalPadding: 6) {
+                            ForEach(Array(currentArticle.highlights.enumerated()), id: \.element.id) { index, highlight in
+                                HStack(alignment: .center, spacing: 10) {
+                                    Button {
+                                        onLocateHighlight?(highlight.id)
+                                        dismiss()
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Text("“\(highlight.quote)”")
+                                                .font(.system(size: 14))
+                                                .foregroundStyle(DesignTokens.textPrimary)
+                                                .multilineTextAlignment(.leading)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                            if onLocateHighlight != nil {
+                                                Image(systemName: "arrow.up.right.circle")
+                                                    .font(.system(size: 15))
+                                                    .foregroundStyle(DesignTokens.accent)
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("article-editor-locate-highlight-\(highlight.id)")
+
+                                    Button(role: .destructive) {
+                                        session.articles.removeHighlight(article.id, highlightID: highlight.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(DesignTokens.danger)
+                                            .padding(6)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("删除高亮")
+                                }
+                                .padding(.vertical, 10)
+
+                                if index < currentArticle.highlights.count - 1 {
+                                    HarmonyRowDivider()
+                                }
+                            }
+                        }
+                    }
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 32)
             }
         }
     }

@@ -9,78 +9,134 @@ struct FeedbackSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextEditor(text: $message)
-                        .frame(minHeight: 140)
-                        .disabled(isSubmitting || isSubmitted)
-                        .accessibilityIdentifier("feedback-message")
-                    Text("\(message.count)/\(FeedbackPolicy.maximumMessageLength)")
-                        .font(.caption)
-                        .foregroundStyle(message.count > FeedbackPolicy.maximumMessageLength ? .red : DesignTokens.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                } header: {
-                    Text("反馈内容")
-                } footer: {
-                    Text("请勿填写密码、验证码或网页正文。")
+        HarmonySheetScaffold(
+            title: "意见反馈",
+            showsHandle: true,
+            showsBottomDivider: true,
+            closeAccessibilityIdentifier: "feedback-close",
+            closeAccessibilityLabel: "关闭",
+            onClose: {
+                if !isSubmitting {
+                    dismiss()
                 }
+            }
+        ) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("反馈内容")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.textSecondary)
 
-                Section("联系方式（可选）") {
+                    ZStack(alignment: .topLeading) {
+                        if message.isEmpty {
+                            Text("请描述遇到的问题或改进建议")
+                                .font(.system(size: 15))
+                                .foregroundStyle(DesignTokens.textSecondary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 14)
+                                .allowsHitTesting(false)
+                        }
+
+                        TextEditor(text: $message)
+                            .font(.system(size: 15))
+                            .foregroundStyle(DesignTokens.textPrimary)
+                            .tint(DesignTokens.accent)
+                            .scrollContentBackground(.hidden)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 130)
+                            .disabled(isSubmitting || isSubmitted)
+                            .accessibilityIdentifier("feedback-message")
+                    }
+                    .background(
+                        DesignTokens.surfaceSubtle,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+
+                    HStack(spacing: 8) {
+                        Text("请勿填写密码、验证码或网页正文。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DesignTokens.textSecondary)
+                        Spacer()
+                        Text("\(message.count)/\(FeedbackPolicy.maximumMessageLength)")
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                message.count > FeedbackPolicy.maximumMessageLength
+                                    ? DesignTokens.danger
+                                    : DesignTokens.textSecondary
+                            )
+                    }
+
+                    Text("联系方式（可选）")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .padding(.top, 4)
+
                     TextField("邮箱或其他联系方式", text: $contact)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .disabled(isSubmitting || isSubmitted)
+                        .harmonyInputField()
                         .accessibilityIdentifier("feedback-contact")
-                }
 
-                if let errorMessage {
-                    Section {
+                    if let errorMessage {
                         Text(errorMessage)
-                            .foregroundStyle(.red)
+                            .font(.system(size: 13))
+                            .foregroundStyle(DesignTokens.danger)
                             .accessibilityIdentifier("feedback-error")
                     }
+
+                    HStack(spacing: 12) {
+                        HarmonySecondaryButton(
+                            title: "取消",
+                            role: .standard,
+                            isDisabled: isSubmitting || isSubmitted,
+                            height: 48,
+                            cornerRadius: 14
+                        ) {
+                            dismiss()
+                        }
+
+                        HarmonyPrimaryButton(
+                            title: isSubmitting ? "提交中..." : "提交",
+                            isLoading: isSubmitting,
+                            isDisabled: isSubmitting || isSubmitted,
+                            height: 48,
+                            cornerRadius: 14
+                        ) {
+                            Task { await submit() }
+                        }
+                        .accessibilityIdentifier("feedback-submit")
+                    }
+                    .padding(.top, 8)
                 }
+                .padding(20)
             }
+            .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .top) {
                 if isSubmitted {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(DesignTokens.accent)
                         Text("反馈已提交，感谢您的建议")
-                            .font(.subheadline.weight(.medium))
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(DesignTokens.textPrimary)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(DesignTokens.surfacePanel, in: Capsule())
                     .overlay(Capsule().stroke(DesignTokens.border, lineWidth: 1))
-                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+                    .shadow(color: DesignTokens.shadowSoft, radius: 8, y: 2)
                     .padding(.top, 12)
                     .accessibilityIdentifier("feedback-submitted-toast")
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .navigationTitle("意见反馈")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .disabled(isSubmitting || isSubmitted)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        if isSubmitting {
-                            ProgressView()
-                        } else {
-                            Text("提交")
-                        }
-                    }
-                    .disabled(isSubmitting || isSubmitted)
-                    .accessibilityIdentifier("feedback-submit")
-                }
+        }
+        .onChange(of: message) { _, _ in
+            if errorMessage != nil {
+                errorMessage = nil
             }
         }
     }

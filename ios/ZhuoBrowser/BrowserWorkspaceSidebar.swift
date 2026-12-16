@@ -71,14 +71,17 @@ struct BrowserWorkspaceSidebar: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(DesignTokens.textSecondary)
-                        .frame(width: 34, height: 36)
+                        .frame(width: 34, height: 34)
+                        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("关闭侧栏")
                 .accessibilityIdentifier("sidebar-close")
             }
             .padding(10)
 
-            Divider()
+            HarmonyRowDivider()
 
             panelContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -143,7 +146,10 @@ struct BrowserWorkspaceSidebar: View {
                                         .foregroundStyle(tab.id == session.activeTabID ? DesignTokens.accent : DesignTokens.textSecondary)
                                 }
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(tab.displayTitle).lineLimit(1)
+                                    Text(tab.displayTitle)
+                                        .font(.system(size: 14, weight: tab.id == session.activeTabID ? .medium : .regular))
+                                        .foregroundStyle(DesignTokens.textPrimary)
+                                        .lineLimit(1)
                                     Text(URLPolicy.isHomeURL(tab.url) ? "起始页" : URLPolicy.displayHost(tab.url))
                                         .font(.caption)
                                         .foregroundStyle(DesignTokens.textSecondary)
@@ -151,6 +157,7 @@ struct BrowserWorkspaceSidebar: View {
                                 }
                                 Spacer(minLength: 4)
                             }
+                            .frame(minHeight: 48)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -174,16 +181,22 @@ struct BrowserWorkspaceSidebar: View {
                         Button {
                             session.closeTab(tab.id)
                         } label: {
-                            Image(systemName: "xmark").frame(width: 28, height: 28)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(DesignTokens.textSecondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
                         .accessibilityLabel("关闭 \(tab.displayTitle)")
                     }
-                    .listRowBackground(tab.id == session.activeTabID ? DesignTokens.surfaceSubtle : Color.clear)
+                    .harmonyListRow(
+                        background: tab.id == session.activeTabID ? DesignTokens.surfaceSubtle : DesignTokens.pageBackground,
+                        horizontalInset: 16
+                    )
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+            .harmonyThemedList(background: DesignTokens.pageBackground)
         }
     }
 
@@ -212,15 +225,19 @@ struct BrowserWorkspaceSidebar: View {
             if !baseItems.isEmpty && !session.bookmarkFolders.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Button("全部") { selectedBookmarkFolderID = nil }
-                            .buttonStyle(.borderedProminent)
-                            .tint(selectedBookmarkFolderID == nil ? DesignTokens.accent : DesignTokens.surfaceSubtle)
+                        HarmonyCapsuleButton(
+                            title: "全部",
+                            isActive: selectedBookmarkFolderID == nil
+                        ) {
+                            selectedBookmarkFolderID = nil
+                        }
                         ForEach(session.bookmarkFolders) { folder in
-                            Button(folder.name) {
+                            HarmonyCapsuleButton(
+                                title: folder.name,
+                                isActive: selectedBookmarkFolderID == folder.id
+                            ) {
                                 selectedBookmarkFolderID = selectedBookmarkFolderID == folder.id ? nil : folder.id
                             }
-                            .buttonStyle(.bordered)
-                            .tint(selectedBookmarkFolderID == folder.id ? DesignTokens.accent : DesignTokens.textSecondary)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -239,9 +256,9 @@ struct BrowserWorkspaceSidebar: View {
                         onEdit: { editingSavedItem = item },
                         onDelete: { session.removeSavedItem(item.id) }
                     )
+                    .harmonyListRow(background: DesignTokens.pageBackground, horizontalInset: 16)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .harmonyThemedList(background: DesignTokens.pageBackground)
             }
         }
     }
@@ -291,16 +308,16 @@ struct BrowserWorkspaceSidebar: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("sidebar-article-\(article.id)")
+                    .harmonyListRow(background: DesignTokens.pageBackground, horizontalInset: 16)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .harmonyThemedList(background: DesignTokens.pageBackground)
             }
 
-            Button("打开文章工作台") { session.openArticleLibrary() }
-                .buttonStyle(.borderedProminent)
-                .tint(DesignTokens.accent)
-                .padding(14)
-                .accessibilityIdentifier("sidebar-open-articles")
+            HarmonyPrimaryButton(title: "打开文章工作台", height: 44, cornerRadius: 14) {
+                session.openArticleLibrary()
+            }
+            .padding(14)
+            .accessibilityIdentifier("sidebar-open-articles")
         }
     }
 
@@ -313,19 +330,21 @@ struct BrowserWorkspaceSidebar: View {
                 .foregroundStyle(DesignTokens.textSecondary)
             Text("\(page.total)")
                 .font(.system(size: 48, weight: .medium, design: .rounded))
+                .foregroundStyle(DesignTokens.textPrimary)
             Text("本页可观察清理")
                 .foregroundStyle(DesignTokens.textSecondary)
-            Divider()
+            HarmonyRowDivider()
             Text("\(cumulative.total)")
                 .font(.system(size: 24, weight: .medium, design: .rounded))
+                .foregroundStyle(DesignTokens.textPrimary)
             Text("全局累计可观察清理")
                 .font(.caption)
                 .foregroundStyle(DesignTokens.textSecondary)
                 .accessibilityIdentifier("sidebar-block-cumulative-total")
-            Divider()
-            Button("查看详细控制") { session.showsBlockPanel = true }
-                .buttonStyle(.borderedProminent)
-                .tint(DesignTokens.accent)
+            HarmonyRowDivider()
+            HarmonyPrimaryButton(title: "查看详细控制", height: 44, cornerRadius: 14) {
+                session.showsBlockPanel = true
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(24)
@@ -337,13 +356,25 @@ struct BrowserWorkspaceSidebar: View {
     }
 
     private func sidebarHeader(_ title: String, count: Int, action: (() -> Void)? = nil) -> some View {
-        HStack {
-            Text(title).font(.headline)
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(DesignTokens.textPrimary)
             Spacer()
-            Text("\(count)").font(.caption).foregroundStyle(DesignTokens.textSecondary)
+            Text("\(count)")
+                .font(.caption)
+                .foregroundStyle(DesignTokens.textSecondary)
+                .monospacedDigit()
             if let action {
-                Button(action: action) { Image(systemName: "plus") }
-                    .accessibilityLabel("新建标签页")
+                Button(action: action) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.dockIcon)
+                        .frame(width: 32, height: 32)
+                        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("新建标签页")
             }
         }
         .padding(.horizontal, 16)
@@ -358,10 +389,16 @@ struct BrowserWorkspaceSidebar: View {
         HStack(spacing: 10) {
             Image(systemName: symbol).foregroundStyle(DesignTokens.textSecondary)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(DesignTokens.textSecondary).lineLimit(1)
+                Text(title)
+                    .foregroundStyle(DesignTokens.textPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(DesignTokens.textSecondary)
+                    .lineLimit(1)
             }
         }
+        .frame(minHeight: 46)
         .contentShape(Rectangle())
     }
 
@@ -374,7 +411,6 @@ struct BrowserWorkspaceSidebar: View {
     }
 
     private func emptyState(_ title: String, symbol: String) -> some View {
-        ContentUnavailableView(title, systemImage: symbol)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        HarmonyEmptyState(title: title, systemImage: symbol)
     }
 }

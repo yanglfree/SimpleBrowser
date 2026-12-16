@@ -88,12 +88,11 @@ private struct PrivacyConsentView: View {
                     }
                 }
 
-                Picker("协议内容", selection: $selectedTab) {
-                    ForEach(ConsentDocTab.allCases, id: \.self) { tab in
-                        Text(tab.title).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
+                HarmonySegmentedControl(
+                    selection: $selectedTab,
+                    options: ConsentDocTab.allCases.map { ($0, $0.title) },
+                    height: 44
+                )
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -131,36 +130,23 @@ private struct PrivacyConsentView: View {
                 Toggle(isOn: $agreed) {
                     Text("我已阅读并同意《用户协议》与《隐私政策》")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(DesignTokens.textPrimary)
                 }
-                .tint(DesignTokens.accentFill)
+                .toggleStyle(.harmonyCheckbox(labelColor: DesignTokens.textPrimary))
                 .accessibilityIdentifier("privacy-consent-toggle")
 
                 HStack(spacing: 10) {
-                    Button {
+                    HarmonySecondaryButton(title: "暂不同意", height: 46, cornerRadius: 14) {
                         showsDeclineMessage = true
-                    } label: {
-                        Text("暂不同意")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(DesignTokens.textPrimary)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .accessibilityIdentifier("privacy-consent-decline")
 
-                    Button {
-                        onAccept()
-                    } label: {
-                        Text("同意并继续")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(DesignTokens.accentForeground)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(
-                                agreed ? DesignTokens.accentFill : DesignTokens.accentFill.opacity(0.35),
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            )
-                    }
-                    .disabled(!agreed)
+                    HarmonyPrimaryButton(
+                        title: "同意并继续",
+                        isDisabled: !agreed,
+                        height: 46,
+                        cornerRadius: 14,
+                        action: onAccept
+                    )
                     .accessibilityIdentifier("privacy-consent-accept")
                 }
 
@@ -179,6 +165,7 @@ private struct PrivacyConsentView: View {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .stroke(DesignTokens.border, lineWidth: 1)
             )
+            .shadow(color: DesignTokens.shadowSoft, radius: 14, y: 4)
             .padding(.horizontal, 20)
         }
         .accessibilityIdentifier("privacy-consent-screen")
@@ -220,8 +207,12 @@ private struct OnboardingView: View {
                         .foregroundStyle(DesignTokens.textPrimary)
                     Spacer()
                     Button("跳过", action: onFinish)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(DesignTokens.textSecondary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(DesignTokens.surfaceSubtle, in: Capsule())
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("onboarding-skip")
                 }
                 .frame(maxWidth: isWide ? 1040 : 520)
@@ -307,21 +298,20 @@ private struct OnboardingView: View {
     private func navigationButtons(isWide: Bool) -> some View {
         HStack(spacing: 12) {
             if page > 0 {
-                Button {
+                HarmonySecondaryButton(title: "上一步", height: 48, cornerRadius: 14, maxWidth: 96) {
                     withAnimation(.easeInOut(duration: 0.22)) {
                         page -= 1
                     }
-                } label: {
-                    Text("上一步")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(DesignTokens.textPrimary)
-                        .frame(width: 96, height: 48)
-                        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .accessibilityIdentifier("onboarding-back")
             }
 
-            Button {
+            HarmonyPrimaryButton(
+                title: page == stepCount - 1 ? "开始使用" : "继续",
+                height: 48,
+                cornerRadius: 14,
+                maxWidth: isWide ? 180 : .infinity
+            ) {
                 if page == stepCount - 1 {
                     onFinish()
                 } else {
@@ -329,12 +319,6 @@ private struct OnboardingView: View {
                         page += 1
                     }
                 }
-            } label: {
-                Text(page == stepCount - 1 ? "开始使用" : "继续")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.accentForeground)
-                    .frame(maxWidth: isWide ? 180 : .infinity, minHeight: 48)
-                    .background(DesignTokens.accentFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .accessibilityIdentifier(page == stepCount - 1 ? "onboarding-finish" : "onboarding-next")
         }
@@ -473,7 +457,7 @@ private struct OnboardingView: View {
                 Circle()
                     .fill(DesignTokens.accentStrong.opacity(0.14))
                     .frame(width: 88, height: 88)
-                Image(systemName: "shield.lefthook.filled")
+                Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: 38, weight: .medium))
                     .foregroundStyle(DesignTokens.accentStrong)
             }

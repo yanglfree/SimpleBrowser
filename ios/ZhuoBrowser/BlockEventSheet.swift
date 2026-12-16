@@ -1,36 +1,49 @@
 import SwiftUI
 
 struct BlockEventSheet: View {
+    @Environment(\.dismiss) private var dismiss
     let events: [BlockEvent]
 
     var body: some View {
-        Group {
+        HarmonySheetScaffold(
+            title: "清理事件",
+            showsBackArrow: true,
+            showsBottomDivider: true,
+            closeAccessibilityIdentifier: "block-event-back",
+            closeAccessibilityLabel: "返回",
+            onClose: { dismiss() }
+        ) {
             if events.isEmpty {
-                ContentUnavailableView(
-                    "暂无清理事件",
+                HarmonyEmptyState(
+                    title: "暂无清理事件",
                     systemImage: "checkmark.shield",
-                    description: Text("打开网页并触发页面内容清理后，事件会显示在这里。")
+                    message: "打开网页并触发页面内容清理后，事件会显示在这里。"
                 )
                 .accessibilityIdentifier("block-events-empty")
             } else {
                 List(events) { event in
                     eventRow(event)
+                        .harmonyListRow(
+                            isLast: event.id == events.last?.id,
+                            background: DesignTokens.pageBackground
+                        )
                 }
-                .listStyle(.plain)
+                .harmonyThemedList(background: DesignTokens.pageBackground)
                 .safeAreaInset(edge: .bottom) {
-                    Text("仅列出 WebKit 页面脚本实际观察到的清理；原生网络规则不会向应用回传请求级命中详情。")
-                        .font(.caption)
-                        .foregroundStyle(DesignTokens.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
-                        .background(.regularMaterial)
+                    VStack(spacing: 0) {
+                        HarmonyRowDivider()
+                        Text("仅列出 WebKit 页面脚本实际观察到的清理；原生网络规则不会向应用回传请求级命中详情。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DesignTokens.textSecondary)
+                            .lineSpacing(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 12)
+                            .background(DesignTokens.surfaceSubtle)
+                    }
                 }
             }
         }
-        .background(DesignTokens.pageBackground)
-        .navigationTitle("清理事件")
-        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("block-event-sheet")
     }
 
@@ -56,7 +69,7 @@ struct BlockEventSheet: View {
                 .font(.system(size: 12))
                 .foregroundStyle(DesignTokens.textSecondary)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 14)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("block-event-\(event.id)")
     }

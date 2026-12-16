@@ -78,10 +78,16 @@ struct RootView: View {
         }) {
             SettingsSheet(initialSection: session.settingsInitialSection)
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.pageBackground)
         }
         .sheet(isPresented: $session.showsDownloads) {
             DownloadSheet()
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.pageBackground)
         }
         .fullScreenCover(isPresented: $session.showsArticles) {
             ArticleLibrarySheet()
@@ -92,31 +98,51 @@ struct RootView: View {
             ProPaywallView()
                 .environmentObject(session)
                 .preferredColorScheme(preferredColorScheme)
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.pageBackground)
         }
         .sheet(isPresented: $session.showsSecurityPanel) {
             SiteSecuritySheet()
                 .environmentObject(session)
                 .preferredColorScheme(preferredColorScheme)
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.pageBackground)
         }
         .sheet(isPresented: $session.showsPageSettings) {
             PageDisplaySettingsSheet()
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.pageBackground)
         }
         .sheet(isPresented: $session.showsBlockPanel) {
             BlockPanelSheet()
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.pageBackground)
         }
         .sheet(isPresented: $showsPageActions) {
             PageActionsSheet()
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(
+                    (!isBrowsing && session.settings.homeBackgroundEnabled)
+                        ? DesignTokens.homeMenuBackground
+                        : DesignTokens.surfacePanel
+                )
         }
         .sheet(isPresented: $showsHomeBackgroundPicker) {
             HomeBackgroundPickerSheet()
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
                 .presentationDetents([.medium])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.homeMenuBackground)
         }
         .sheet(isPresented: $showsHomePageSettings) {
             HomePageSettingsSheet(
@@ -128,24 +154,41 @@ struct RootView: View {
                 }
             )
             .environmentObject(session)
+            .preferredColorScheme(preferredColorScheme)
             .presentationDetents([.medium])
+            .presentationDragIndicator(.hidden)
+            .presentationBackground(
+                session.settings.homeBackgroundEnabled
+                    ? DesignTokens.homeMenuBackground
+                    : DesignTokens.pageBackground
+            )
         }
         .sheet(isPresented: $session.showsShare) {
             ShareSheet(items: session.shareItems)
+                .preferredColorScheme(preferredColorScheme)
         }
         .sheet(isPresented: $session.showsLibrary) {
             LibrarySheet()
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.pageBackground)
         }
         .sheet(isPresented: $session.showsNavigationHistory) {
             NavigationHistorySheet()
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.pageBackground)
         }
         .sheet(isPresented: $session.showsRecentTabs) {
             RecentTabsSheet()
                 .environmentObject(session)
+                .preferredColorScheme(preferredColorScheme)
                 .presentationDetents([.medium])
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(DesignTokens.surfacePanel)
         }
         .sheet(item: $session.permissionPrompt, onDismiss: {
             session.denyPermissionIfPending()
@@ -155,7 +198,10 @@ struct RootView: View {
                 onAllow: { session.allowPermission() },
                 onDeny: { session.denyPermission() }
             )
+            .preferredColorScheme(preferredColorScheme)
             .presentationDetents([.medium])
+            .presentationDragIndicator(.hidden)
+            .presentationBackground(DesignTokens.surfacePanel)
         }
         .sheet(item: $quickSiteEditor) { request in
             QuickSiteEditorSheet(
@@ -164,7 +210,9 @@ struct RootView: View {
                 history: session.history,
                 onSave: session.saveQuickSite
             )
-                .preferredColorScheme(preferredColorScheme)
+            .preferredColorScheme(preferredColorScheme)
+            .presentationDragIndicator(.hidden)
+            .presentationBackground(DesignTokens.pageBackground)
         }
         // SwiftUI keeps only one presentation per view, so stacking several `.alert`
         // modifiers here silently disabled every alert but the last of each kind
@@ -321,11 +369,11 @@ struct RootView: View {
             ZStack(alignment: .trailing) {
                 browserSurface(workspaceWidth: width)
                 if sidebarVisible {
-                    Color.black.opacity(0.12)
+                    DesignTokens.scrim
                         .ignoresSafeArea()
                         .onTapGesture { sidebarVisible = false }
                     sidebar(width: width)
-                        .shadow(color: Color.black.opacity(0.12), radius: 16, x: -3)
+                        .shadow(color: DesignTokens.shadowSoft, radius: 16, x: -3)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
@@ -344,6 +392,8 @@ struct RootView: View {
         let isCompact = AdaptiveWorkspacePolicy.sidebarPresentation(width: Double(workspaceWidth)) == .unavailable
         let isCollapsedDock = isCompact && toolbarHidden && session.settings.autoHideToolbarEnabled && isBrowsing
         let isToolbarAutoHidden = toolbarHidden && session.settings.autoHideToolbarEnabled
+        let showsCompactDock = isCompact && !addressFocused && !session.showsOverview && !isCollapsedDock
+        let floatsHomeDock = showsCompactDock && !isBrowsing
         return GeometryReader { proxy in
             VStack(spacing: 0) {
                 if AdaptiveWorkspacePolicy.showsDesktopTabStrip(width: Double(workspaceWidth)) {
@@ -439,9 +489,21 @@ struct RootView: View {
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                    if floatsHomeDock {
+                        VStack {
+                            Spacer()
+                            BrowserDockView(
+                                toolbarDragOffset: $toolbarDragOffset,
+                                onBeginEditAddress: beginAddressEditing,
+                                onOpenActions: { showsPageActions = true },
+                                onSwipeGestureEnded: handleToolbarSwipe
+                            )
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if isCompact && !addressFocused && !session.showsOverview && !isCollapsedDock {
+                if showsCompactDock && !floatsHomeDock {
                     BrowserDockView(
                         toolbarDragOffset: $toolbarDragOffset,
                         onBeginEditAddress: beginAddressEditing,
@@ -466,7 +528,8 @@ struct RootView: View {
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .background(DesignTokens.surfacePanel, in: Capsule())
-                            .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+                            .overlay(Capsule().stroke(DesignTokens.border, lineWidth: 1))
+                            .shadow(color: DesignTokens.shadowSoft, radius: 8, y: 2)
                             .accessibilityIdentifier("page-notice")
                     }
                     if let downloadNotice = session.visibleDownloadNotice {
@@ -479,14 +542,22 @@ struct RootView: View {
             }
             if session.isGeneratingScreenshot {
                 ZStack {
-                    Color.black.opacity(0.12)
+                    DesignTokens.scrim
                     VStack(spacing: 10) {
                         ProgressView()
-                        Text("正在生成长截图…").font(.subheadline)
+                            .tint(DesignTokens.accent)
+                        Text("正在生成长截图…")
+                            .font(.subheadline)
+                            .foregroundStyle(DesignTokens.textPrimary)
                     }
                     .padding(.horizontal, 22)
                     .padding(.vertical, 18)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .background(DesignTokens.surfacePanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(DesignTokens.border, lineWidth: 1)
+                    )
+                    .shadow(color: DesignTokens.shadowSoft, radius: 12, y: 4)
                 }
                 .contentShape(Rectangle())
                 .accessibilityIdentifier("screenshot-progress")
@@ -694,7 +765,9 @@ struct RootView: View {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { session.closeSplit() }
             } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DesignTokens.textSecondary)
             }
             .accessibilityLabel("关闭双栏")
         }
@@ -702,7 +775,7 @@ struct RootView: View {
         .padding(.vertical, 10)
         .background(DesignTokens.surfacePanel, in: Capsule())
         .overlay(Capsule().stroke(DesignTokens.border, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+        .shadow(color: DesignTokens.shadowSoft, radius: 8, y: 2)
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { value in
@@ -718,39 +791,44 @@ struct RootView: View {
     }
 
     private var compactAddressEditorBar: some View {
-        HStack(spacing: 8) {
-            OmniboxTextField(
-                text: $addressText,
-                isFocused: $addressFocused,
-                selection: $addressSelection,
-                placeholder: session.activeTab?.isPrivate == true ? "无痕搜索或输入网址" : "搜索或输入网址",
-                onVisitClipboard: { session.visitClipboardLink() },
-                onCopyLink: { session.copyCurrentLink() },
-                onCloseTab: { session.closeTab(session.activeTabID) },
-                onSubmit: {
-                    addressFocused = false
-                    session.openInActiveTab(addressText)
-                }
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(DesignTokens.textSecondary)
+
+                OmniboxTextField(
+                    text: $addressText,
+                    isFocused: $addressFocused,
+                    selection: $addressSelection,
+                    placeholder: session.activeTab?.isPrivate == true ? "无痕搜索或输入网址" : "搜索或输入网址",
+                    onVisitClipboard: { session.visitClipboardLink() },
+                    onCopyLink: { session.copyCurrentLink() },
+                    onCloseTab: { session.closeTab(session.activeTabID) },
+                    onSubmit: {
+                        addressFocused = false
+                        session.openInActiveTab(addressText)
+                    }
+                )
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .background(
+                DesignTokens.surfaceSubtle,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
-            .padding(.horizontal, 12)
-            .frame(height: 38)
-            .background(DesignTokens.surfaceSubtle, in: Capsule())
 
             Button("取消") {
                 cancelAddressEditing()
             }
             .font(.system(size: 15))
             .foregroundStyle(DesignTokens.textSecondary)
+            .frame(minHeight: 44)
             .accessibilityIdentifier("omni-cancel")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(session.activeTab?.isPrivate == true ? DesignTokens.surfaceSubtle : DesignTokens.surfacePanel)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(DesignTokens.border)
-                .frame(height: 1)
-        }
+        .background(session.activeTab?.isPrivate == true ? DesignTokens.surfaceSubtle : DesignTokens.pageBackground)
     }
 
     private func addressBar(width: CGFloat) -> some View {
@@ -761,7 +839,7 @@ struct RootView: View {
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(canGoBack ? DesignTokens.textPrimary : DesignTokens.textSecondary)
+                        .foregroundStyle(canGoBack ? DesignTokens.dockIcon : DesignTokens.textSecondary.opacity(0.45))
                         .frame(width: 32, height: 36)
                 }
                 .disabled(!canGoBack)
@@ -775,7 +853,7 @@ struct RootView: View {
                 } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(canGoForward ? DesignTokens.textPrimary : DesignTokens.textSecondary)
+                        .foregroundStyle(canGoForward ? DesignTokens.dockIcon : DesignTokens.textSecondary.opacity(0.45))
                         .frame(width: 30, height: 36)
                 }
                 .disabled(!canGoForward)
@@ -803,16 +881,16 @@ struct RootView: View {
                             session.showsBlockPanel = true
                         } label: {
                             HStack(spacing: 2) {
-                                Image(systemName: "shield.lefthook.filled")
+                                Image(systemName: "shield.lefthalf.filled")
                                     .font(.system(size: 10, weight: .semibold))
                                 Text("\(blocked)")
                                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                                     .monospacedDigit()
                             }
-                            .foregroundStyle(DesignTokens.accentStrong)
+                            .foregroundStyle(DesignTokens.accent)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(DesignTokens.accentStrong.opacity(0.12), in: Capsule())
+                            .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .accessibilityIdentifier("wide-block-badge")
                     }
@@ -834,7 +912,8 @@ struct RootView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
-            .background(DesignTokens.surfaceSubtle, in: Capsule())
+            .background(DesignTokens.surfacePanel, in: Capsule())
+            .overlay(Capsule().stroke(DesignTokens.border, lineWidth: 1))
             .contextMenu(!addressFocused ? ContextMenu {
                 Button {
                     session.visitClipboardLink()
@@ -873,7 +952,7 @@ struct RootView: View {
                 } label: {
                     Image(systemName: session.activeTab?.isLoading == true ? "xmark" : "arrow.clockwise")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.textPrimary)
+                        .foregroundStyle(DesignTokens.dockIcon)
                         .frame(width: 32, height: 36)
                 }
                 .accessibilityIdentifier("nav-reload")
@@ -889,7 +968,7 @@ struct RootView: View {
                 } label: {
                     Image(systemName: "clock")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(sidebarVisible && sidebarPanel == .history ? DesignTokens.accent : DesignTokens.textPrimary)
+                        .foregroundStyle(sidebarVisible && sidebarPanel == .history ? DesignTokens.accent : DesignTokens.dockIcon)
                         .frame(width: 32, height: 36)
                 }
                 .accessibilityIdentifier("wide-history-button")
@@ -904,11 +983,16 @@ struct RootView: View {
                         withAnimation(.easeInOut(duration: 0.2)) { sidebarVisible.toggle() }
                     }
                 } label: {
-                    Text("\(session.tabs.count)")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DesignTokens.textPrimary)
-                        .frame(minWidth: 32, minHeight: 36)
-                        .background(DesignTokens.surfaceSubtle, in: Capsule())
+                    Text(session.tabs.count > 99 ? ":)" : "\(session.tabs.count)")
+                        .font(.system(size: session.tabs.count > 9 ? 11 : 12, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(DesignTokens.dockIcon)
+                        .frame(width: 24, height: 24)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(DesignTokens.dockIcon, lineWidth: 1.6)
+                        )
+                        .frame(width: 34, height: 36)
                 }
                 .accessibilityIdentifier("tab-launcher")
                 .accessibilityLabel("\(session.tabs.count) 个标签页")
@@ -920,7 +1004,7 @@ struct RootView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .offset(x: toolbarDragOffset)
-        .background(session.activeTab?.isPrivate == true ? DesignTokens.surfaceSubtle : DesignTokens.surfacePanel)
+        .background(session.activeTab?.isPrivate == true ? DesignTokens.surfaceSubtle : DesignTokens.pageBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(DesignTokens.border)
@@ -940,9 +1024,9 @@ struct RootView: View {
                 showsPageActions = true
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DesignTokens.textPrimary)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(DesignTokens.dockIcon)
                 .frame(width: 32, height: 36)
         }
         .accessibilityIdentifier("page-actions")
@@ -952,6 +1036,8 @@ struct RootView: View {
                 showsWideActionMenu = false
             }
             .environmentObject(session)
+            .preferredColorScheme(preferredColorScheme)
+            .presentationBackground(DesignTokens.surfacePanel)
         }
         .onLongPressGesture(minimumDuration: 0.45) {
             guard BrowserGesturePolicy.canOpenBlocking(
@@ -1032,7 +1118,7 @@ struct RootView: View {
         switch session.activeTab?.securityState ?? .unknown {
         case .secure: return DesignTokens.accentStrong
         case .certificateError: return DesignTokens.danger
-        case .insecure: return .orange
+        case .insecure: return DesignTokens.danger
         case .unknown: return DesignTokens.dockIcon
         }
     }
@@ -1166,7 +1252,7 @@ struct RootView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(DesignTokens.border, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
+        .shadow(color: DesignTokens.shadowSoft, radius: 10, y: 3)
         .accessibilityIdentifier("download-notice-banner")
     }
 

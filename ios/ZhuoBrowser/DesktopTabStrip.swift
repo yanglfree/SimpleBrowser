@@ -48,6 +48,7 @@ struct DesktopTabStrip: View {
                     .accessibilityIdentifier("desktop-new-tab")
                 }
                 .padding(.horizontal, 8)
+                .padding(.top, 8)
             }
             .onAppear {
                 proxy.scrollTo(session.activeTabID, anchor: .center)
@@ -60,7 +61,14 @@ struct DesktopTabStrip: View {
             }
         }
         .frame(height: 44)
-        .background(DesignTokens.surfaceSubtle)
+        .background(alignment: .bottom) {
+            DesignTokens.surfaceSubtle
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(DesignTokens.border)
+                        .frame(height: 1)
+                }
+        }
         .onKeyPress(.escape) {
             guard adjustingTabID != nil else { return .ignored }
             withAnimation(.easeOut(duration: 0.16)) {
@@ -150,7 +158,7 @@ private struct DesktopTabStripItem: View {
                     if !tab.isPinned {
                         Text(tab.displayTitle)
                             .font(.system(size: 13, weight: isActive ? .medium : .regular))
-                            .foregroundStyle(isActive ? DesignTokens.textPrimary : DesignTokens.textSecondary)
+                            .foregroundStyle(isActive ? DesignTokens.textPrimary : DesignTokens.dockIcon)
                             .lineLimit(1)
                     }
                 }

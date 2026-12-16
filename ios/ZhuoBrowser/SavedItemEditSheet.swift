@@ -12,40 +12,52 @@ struct SavedItemEditSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(URLPolicy.displayHost(item.url))
-                        .foregroundStyle(DesignTokens.textSecondary)
-                    TextField("书签名称", text: $title)
-                        .accessibilityIdentifier("bookmark-name-input")
-                }
+        HarmonySheetScaffold(
+            title: "编辑书签",
+            subtitle: URLPolicy.displayHost(item.url),
+            showsHandle: true,
+            showsBottomDivider: true,
+            closeAccessibilityIdentifier: "bookmark-edit-close",
+            closeAccessibilityLabel: "关闭",
+            onClose: { dismiss() }
+        ) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("书签名称")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.textSecondary)
 
-                Section {
-                    Button("删除书签", role: .destructive) {
+                TextField("书签名称", text: $title)
+                    .harmonyInputField()
+                    .accessibilityIdentifier("bookmark-name-input")
+
+                HStack(spacing: 12) {
+                    HarmonySecondaryButton(
+                        title: "删除书签",
+                        role: .destructive,
+                        height: 46,
+                        cornerRadius: 12
+                    ) {
                         session.removeSavedItem(item.id)
                         dismiss()
                     }
                     .accessibilityIdentifier("bookmark-delete")
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(DesignTokens.pageBackground)
-            .navigationTitle("编辑书签")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+
+                    HarmonyPrimaryButton(
+                        title: "保存",
+                        isDisabled: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                        height: 46,
+                        cornerRadius: 12
+                    ) {
                         session.renameSavedItem(item.id, title: title)
                         dismiss()
                     }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("bookmark-save")
                 }
+                .padding(.top, 6)
+
+                Spacer(minLength: 0)
             }
+            .padding(20)
         }
         .accessibilityIdentifier("bookmark-edit-sheet")
     }

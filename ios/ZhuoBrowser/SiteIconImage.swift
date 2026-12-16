@@ -25,14 +25,16 @@ struct SiteIconThumbnail: View {
     let image: UIImage
     let size: CGFloat
     var cornerRadius: CGFloat = 4
+    var background: Color = .clear
+    var contentMode: ContentMode = .fit
 
     var body: some View {
         Image(uiImage: image)
             .resizable()
-            .scaledToFit()
+            .aspectRatio(contentMode: contentMode)
             .frame(width: size, height: size)
-            .background(Color.white.opacity(0.94), in: RoundedRectangle(cornerRadius: cornerRadius))
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .background(background, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .accessibilityHidden(true)
     }
 }

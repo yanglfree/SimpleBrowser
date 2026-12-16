@@ -8,81 +8,101 @@ struct TabOverview: View {
 
     var body: some View {
         GeometryReader { proxy in
-            VStack(spacing: 0) {
-                HStack {
-                    Text("\(session.tabs.count) 个标签页")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(DesignTokens.textPrimary)
-                    Spacer()
-                    if !session.archivedTabs.isEmpty {
-                        Button {
-                            session.showsExpiredTabsPrompt = true
-                        } label: {
-                            Label("\(session.archivedTabs.count)", systemImage: "archivebox")
-                        }
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.textSecondary)
-                        .accessibilityLabel("\(session.archivedTabs.count) 个已过期标签页")
-                        .accessibilityIdentifier("expired-tabs")
-                    }
-                    if session.canReopenRecentlyClosedTab {
-                        Button {
-                            session.reopenRecentlyClosedTab()
-                        } label: {
-                            Image(systemName: "arrow.uturn.backward")
-                        }
-                        .foregroundStyle(DesignTokens.textSecondary)
-                        .accessibilityLabel("恢复关闭的标签页")
-                        .accessibilityIdentifier("reopen-closed-tab")
-                    }
-                    Button("全部关闭") {
-                        session.closeAll()
-                        session.showsOverview = false
-                    }
-                    .font(.system(size: 15))
-                    .foregroundStyle(DesignTokens.accent)
-                    .accessibilityIdentifier("close-all-tabs")
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+            let colCount = AdaptiveWorkspacePolicy.tabColumnCount(width: Double(proxy.size.width))
+            let horizontalPadding: CGFloat = 20
+            let gridSpacing: CGFloat = 14
+            let cardWidth = max(140, (proxy.size.width - horizontalPadding * 2 - gridSpacing * CGFloat(colCount - 1)) / CGFloat(max(1, colCount)))
+            let thumbHeight = max(172, min(250, floor(cardWidth * 1.18)))
 
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        tabGrid(normalTabs, width: proxy.size.width)
-
-                        if !privateTabs.isEmpty {
-                            Text("无痕")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(DesignTokens.textSecondary)
-                                .padding(.top, 8)
-                                .accessibilityIdentifier("private-tabs-heading")
-                            tabGrid(privateTabs, width: proxy.size.width)
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Text("\(session.tabs.count) 个标签页")
+                            .font(.system(size: 20, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(DesignTokens.textPrimary)
+                        Spacer()
+                        if !session.archivedTabs.isEmpty {
+                            Button {
+                                session.showsExpiredTabsPrompt = true
+                            } label: {
+                                Label("\(session.archivedTabs.count)", systemImage: "archivebox")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(DesignTokens.textSecondary)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 30)
+                                    .background(DesignTokens.surfaceSubtle, in: Capsule())
+                                    .overlay(Capsule().stroke(DesignTokens.border, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(session.archivedTabs.count) 个已过期标签页")
+                            .accessibilityIdentifier("expired-tabs")
                         }
+                        if session.canReopenRecentlyClosedTab {
+                            Button {
+                                session.reopenRecentlyClosedTab()
+                            } label: {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(DesignTokens.textPrimary)
+                                    .frame(width: 30, height: 30)
+                                    .background(DesignTokens.surfaceSubtle, in: Circle())
+                                    .overlay(Circle().stroke(DesignTokens.border, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("恢复关闭的标签页")
+                            .accessibilityIdentifier("reopen-closed-tab")
+                        }
+                        Button("全部关闭") {
+                            session.closeAll()
+                            session.showsOverview = false
+                        }
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.textSecondary)
+                        .accessibilityIdentifier("close-all-tabs")
                     }
                     .padding(.horizontal, 20)
-                    .padding(.bottom, 24)
+                    .padding(.vertical, 16)
+
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            tabGrid(normalTabs, width: proxy.size.width, thumbHeight: thumbHeight)
+
+                            if !privateTabs.isEmpty {
+                                Text("无痕")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.textSecondary)
+                                    .padding(.top, 8)
+                                    .accessibilityIdentifier("private-tabs-heading")
+                                tabGrid(privateTabs, width: proxy.size.width, thumbHeight: thumbHeight)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 96)
+                    }
                 }
 
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Button {
                         session.createTab(isPrivate: false)
                         session.showsOverview = false
                     } label: {
-                        labelButton(title: "新建标签页", systemImage: "plus")
+                        floatingPillLabel(title: "新建标签页", systemImage: "plus", foreground: DesignTokens.textPrimary)
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("new-tab")
 
                     Button {
                         session.createTab(isPrivate: true)
                         session.showsOverview = false
                     } label: {
-                        labelButton(title: "无痕标签页", systemImage: "eyeglasses")
+                        floatingPillLabel(title: "无痕标签页", systemImage: "eyeglasses", foreground: DesignTokens.textSecondary)
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("new-private-tab")
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-                .background(DesignTokens.surfacePanel)
+                .padding(.bottom, 22)
             }
         }
         .background(DesignTokens.pageBackground)
@@ -91,7 +111,7 @@ struct TabOverview: View {
 
     private func columns(for width: CGFloat) -> [GridItem] {
         Array(
-            repeating: GridItem(.flexible(minimum: 0), spacing: 12),
+            repeating: GridItem(.flexible(minimum: 0), spacing: 14),
             count: AdaptiveWorkspacePolicy.tabColumnCount(width: Double(width))
         )
     }
@@ -104,51 +124,52 @@ struct TabOverview: View {
         session.tabs.filter(\.isPrivate)
     }
 
-    private func tabGrid(_ tabs: [BrowserTab], width: CGFloat) -> some View {
-        LazyVGrid(columns: columns(for: width), spacing: 12) {
+    private func tabGrid(_ tabs: [BrowserTab], width: CGFloat, thumbHeight: CGFloat) -> some View {
+        LazyVGrid(columns: columns(for: width), spacing: 14) {
             ForEach(tabs) { tab in
-                tabCard(tab)
+                tabCard(tab, thumbHeight: thumbHeight)
             }
         }
     }
 
-    private func tabCard(_ tab: BrowserTab) -> some View {
+    private func tabCard(_ tab: BrowserTab, thumbHeight: CGFloat) -> some View {
         let selected = tab.id == session.activeTabID
         return ZStack(alignment: .topTrailing) {
             Button {
                 session.selectTab(tab.id)
             } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 6) {
                         if let image = session.siteIcon(for: tab) {
-                            SiteIconThumbnail(image: image, size: 18, cornerRadius: 4)
-                        } else {
+                            SiteIconThumbnail(image: image, size: 16, cornerRadius: 4)
+                        } else if !URLPolicy.isHomeURL(tab.url) {
                             Image(systemName: tab.isPrivate ? "eyeglasses" : "globe")
-                                .font(.system(size: 13))
+                                .font(.system(size: 12))
                                 .foregroundStyle(DesignTokens.textSecondary)
                         }
                         Text(cardTitle(tab))
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(DesignTokens.textPrimary)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(selected ? DesignTokens.textPrimary : DesignTokens.textSecondary)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 28)
-                    .padding(.horizontal, 12)
-                    .frame(height: 46)
+                    .padding(.horizontal, 10)
+                    .frame(height: 40)
 
-                    tabThumbnail(tab)
+                    tabThumbnail(tab, height: thumbHeight)
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 190, alignment: .topLeading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                 .background(DesignTokens.surfacePanel)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .stroke(selected ? DesignTokens.accent : DesignTokens.border, lineWidth: selected ? 2 : 1)
                 )
+                .shadow(color: DesignTokens.shadowSoft, radius: 12, y: 2)
             }
             .buttonStyle(.plain)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .accessibilityIdentifier("tab-card-\(tab.id)")
             .contextMenu {
                 Button("关闭标签页", systemImage: "xmark", role: .destructive) {
@@ -254,8 +275,17 @@ struct TabOverview: View {
     }
 
     @ViewBuilder
-    private func tabThumbnail(_ tab: BrowserTab) -> some View {
-        TabOverviewThumbnail(image: session.tabThumbnail(for: tab), isPrivate: tab.isPrivate)
+    private func tabThumbnail(_ tab: BrowserTab, height: CGFloat) -> some View {
+        TabOverviewThumbnail(
+            image: session.tabThumbnail(for: tab),
+            isHome: URLPolicy.isHomeURL(tab.url),
+            isPrivate: tab.isPrivate,
+            height: height,
+            quickSites: session.quickSites,
+            settings: session.settings,
+            backgroundImage: session.homeBackgroundImage,
+            siteIcons: session.siteIcons
+        )
     }
 
     private func cardTitle(_ tab: BrowserTab) -> String {
@@ -277,21 +307,32 @@ struct TabOverview: View {
             }
     }
 
-    private func labelButton(title: String, systemImage: String) -> some View {
+    private func floatingPillLabel(title: String, systemImage: String, foreground: Color) -> some View {
         HStack(spacing: 8) {
             Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .medium))
             Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .lineLimit(1)
         }
-        .font(.system(size: 15, weight: .medium))
-        .foregroundStyle(DesignTokens.textPrimary)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 18)
+        .frame(height: 48)
+        .background(DesignTokens.surfacePanel, in: Capsule())
+        .overlay(Capsule().stroke(DesignTokens.border, lineWidth: 1))
+        .shadow(color: DesignTokens.shadowSoft, radius: 12, y: 2)
     }
 }
 
 struct TabOverviewThumbnail: View {
     let image: UIImage?
+    var isHome: Bool = false
     let isPrivate: Bool
+    var height: CGFloat = 172
+    var quickSites: [QuickSite] = []
+    var settings: BrowserSettings = BrowserSettings()
+    var backgroundImage: UIImage? = nil
+    var siteIcons: [String: UIImage] = [:]
 
     var body: some View {
         GeometryReader { proxy in
@@ -301,12 +342,20 @@ struct TabOverviewThumbnail: View {
                     .scaledToFill()
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
                     .clipped()
+            } else if isHome && !isPrivate {
+                HomeTabThumbnailPreview(
+                    sites: Array(quickSites.prefix(settings.quickSiteLimit)),
+                    settings: settings,
+                    backgroundImage: backgroundImage,
+                    siteIcons: siteIcons
+                )
+                .frame(width: proxy.size.width, height: proxy.size.height)
             } else {
                 TabThumbnailPlaceholder(isPrivate: isPrivate)
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 144)
+        .frame(height: height)
         .clipped()
         .background(DesignTokens.pageBackground)
         .overlay(alignment: .top) {
@@ -318,6 +367,106 @@ struct TabOverviewThumbnail: View {
     }
 }
 
+private struct HomeTabThumbnailPreview: View {
+    let sites: [QuickSite]
+    let settings: BrowserSettings
+    let backgroundImage: UIImage?
+    let siteIcons: [String: UIImage]
+
+    var body: some View {
+        ZStack {
+            if settings.quickSitesEnabled {
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(sites) { site in
+                        miniTile(site)
+                    }
+                    if sites.count < QuickSitePolicy.maximumCount {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(settings.homeBackgroundEnabled ? DesignTokens.homeTileBackground : DesignTokens.surfaceSubtle)
+                            .frame(width: 24, height: 24)
+                            .overlay {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(settings.homeBackgroundEnabled ? DesignTokens.homeTextPrimary : DesignTokens.textPrimary)
+                            }
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            GeometryReader { bgProxy in
+                ZStack {
+                    previewBackground
+                        .frame(width: bgProxy.size.width, height: bgProxy.size.height)
+                        .clipped()
+                    if settings.homeBackgroundEnabled {
+                        DesignTokens.homeScrim
+                    }
+                }
+            }
+        }
+        .clipped()
+    }
+
+    @ViewBuilder
+    private var previewBackground: some View {
+        if !settings.homeBackgroundEnabled || settings.homeBackgroundStyle == .plain {
+            DesignTokens.pageBackground
+        } else if let image = resolvedBackgroundImage {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            DesignTokens.homeBackgroundFallback
+        }
+    }
+
+    private var resolvedBackgroundImage: UIImage? {
+        switch settings.homeBackgroundStyle {
+        case .plain:
+            return nil
+        case .forest, .dusk, .ocean:
+            return HomeBackgroundPresetImageStore.image(
+                portrait: settings.homePortraitPreset,
+                landscape: settings.homeLandscapePreset,
+                isLandscape: false
+            )
+        case .daily, .custom:
+            return backgroundImage
+        }
+    }
+
+    @ViewBuilder
+    private func miniTile(_ site: QuickSite) -> some View {
+        let palette = DesignTokens.siteTileColors
+        let colorIndex = ((site.colorIndex % palette.count) + palette.count) % palette.count
+        if let image = siteIcons[URLPolicy.rawHost(site.url)] {
+            SiteIconThumbnail(
+                image: image,
+                size: 24,
+                cornerRadius: 7,
+                background: settings.homeBackgroundEnabled ? DesignTokens.homeTileBackground : DesignTokens.surfacePanel,
+                contentMode: .fill
+            )
+        } else if let theme = QuickSiteSemanticPolicy.theme(title: site.title, url: site.url) {
+            Image(systemName: theme.systemImageName)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DesignTokens.homeTextPrimary)
+                .frame(width: 24, height: 24)
+                .background(Color(hex: theme.backgroundHex), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        } else {
+            Text(site.badge)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DesignTokens.siteTileForegroundColors[colorIndex])
+                .frame(width: 24, height: 24)
+                .background(palette[colorIndex], in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+    }
+}
+
 private struct TabThumbnailPlaceholder: View {
     let isPrivate: Bool
 
@@ -325,18 +474,21 @@ private struct TabThumbnailPlaceholder: View {
         GeometryReader { proxy in
             VStack(alignment: .leading, spacing: 8) {
                 Capsule()
-                    .fill(DesignTokens.border)
+                    .fill(DesignTokens.skeletonWeak)
                     .frame(width: proxy.size.width * 0.4, height: 6)
                 Capsule()
-                    .fill(DesignTokens.surfaceSubtle)
+                    .fill(DesignTokens.skeletonStrong)
                     .frame(width: proxy.size.width * 0.92, height: 9)
                 Capsule()
-                    .fill(DesignTokens.surfaceSubtle)
+                    .fill(DesignTokens.skeletonStrong)
                     .frame(width: proxy.size.width * 0.7, height: 9)
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(DesignTokens.surfaceSubtle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, 2)
+                Capsule()
+                    .fill(DesignTokens.skeletonWeak)
+                    .frame(width: proxy.size.width * 0.88, height: 6)
             }
             .padding(12)
         }

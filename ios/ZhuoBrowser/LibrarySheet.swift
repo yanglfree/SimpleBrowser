@@ -23,16 +23,41 @@ struct LibrarySheet: View {
     @State private var historyHostDeletion: HistoryHostDeletionRequest?
 
     var body: some View {
-        NavigationStack {
+        HarmonySheetScaffold(
+            title: "书签与历史",
+            showsBottomDivider: false,
+            closeAccessibilityIdentifier: "library-done",
+            closeAccessibilityLabel: "完成",
+            onClose: { dismiss() }
+        ) {
+            Text("\(session.libraryTab == .bookmarks ? session.savedItems.count : session.history.count)")
+                .font(.system(size: 14))
+                .monospacedDigit()
+                .foregroundStyle(DesignTokens.textSecondary)
+        } content: {
             VStack(spacing: 0) {
-                Picker("资料库", selection: $session.libraryTab) {
-                    ForEach(LibraryTab.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
+                VStack(spacing: 10) {
+                    HarmonySegmentedControl(
+                        selection: $session.libraryTab,
+                        options: LibraryTab.allCases.map {
+                            HarmonySegmentedOption(value: $0, title: $0.rawValue)
+                        },
+                        height: 42
+                    )
+                    .accessibilityIdentifier("library-tab")
+
+                    HarmonySearchField(
+                        text: $query,
+                        placeholder: "搜索标题或网址",
+                        identifier: "library-search-input",
+                        height: 42,
+                        cornerRadius: 12
+                    )
                 }
-                .pickerStyle(.segmented)
-                .padding(16)
-                .accessibilityIdentifier("library-tab")
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+
+                HarmonyRowDivider()
 
                 if session.libraryTab == .bookmarks {
                     bookmarkList
@@ -46,16 +71,6 @@ struct LibrarySheet: View {
                         onEditBookmark: { editingSavedItem = $0 },
                         onRequestDeleteHost: { historyHostDeletion = HistoryHostDeletionRequest(host: $0) }
                     )
-                }
-            }
-            .background(DesignTokens.pageBackground)
-            .navigationTitle("书签与历史")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "搜索标题或网址")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
-                        .accessibilityIdentifier("library-done")
                 }
             }
         }
@@ -89,35 +104,45 @@ struct LibrarySheet: View {
         )
         let showsRemoteTabs = !account.remoteDeviceTabs.isEmpty && query.isEmpty
         if items.isEmpty && !showsRemoteTabs && session.bookmarkFolders.isEmpty {
-            emptyState(emptyMessage)
+            HarmonyEmptyState(title: emptyMessage, systemImage: "bookmark")
         } else {
             List {
                 if !session.bookmarkFolders.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            Button("全部") { selectedFolderID = nil }
-                                .buttonStyle(.borderedProminent)
-                                .tint(selectedFolderID == nil ? DesignTokens.accent : DesignTokens.surfaceSubtle)
+                            HarmonyCapsuleButton(
+                                title: "全部",
+                                isActive: selectedFolderID == nil
+                            ) {
+                                selectedFolderID = nil
+                            }
+
                             ForEach(session.bookmarkFolders) { folder in
-                                Button(folder.name) {
+                                HarmonyCapsuleButton(
+                                    title: folder.name,
+                                    isActive: selectedFolderID == folder.id
+                                ) {
                                     selectedFolderID = selectedFolderID == folder.id ? nil : folder.id
                                 }
-                                .buttonStyle(.bordered)
-                                .tint(selectedFolderID == folder.id ? DesignTokens.accent : DesignTokens.textSecondary)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 10)
                     }
                     .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                    .listRowBackground(DesignTokens.pageBackground)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                 }
 
                 if items.isEmpty {
-                    ContentUnavailableView(emptyMessage, systemImage: "bookmark")
-                        .frame(maxWidth: .infinity, minHeight: 220)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .accessibilityIdentifier("library-bookmarks-empty")
+                    HarmonyEmptyState(
+                        title: emptyMessage,
+                        systemImage: "bookmark",
+                        topPadding: 36
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 220)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(DesignTokens.pageBackground)
+                    .accessibilityIdentifier("library-bookmarks-empty")
                 } else {
                     ForEach(items) { item in
                         LibraryBookmarkRow(
@@ -127,12 +152,16 @@ struct LibrarySheet: View {
                             onEdit: { editingSavedItem = item },
                             onDelete: { session.removeSavedItem(item.id) }
                         )
+                        .harmonyListRow(
+                            isLast: item.id == items.last?.id && !showsRemoteTabs,
+                            background: DesignTokens.pageBackground
+                        )
                     }
                 }
 
                 if showsRemoteTabs {
                     ForEach(account.remoteDeviceTabs) { device in
-                        Section("来自 \(device.deviceName) 的标签页") {
+                        Section {
                             ForEach(device.tabs.prefix(8)) { tab in
                                 Button {
                                     open(tab.url)
@@ -143,27 +172,27 @@ struct LibrarySheet: View {
                                         trailing: device.platform.uppercased()
                                     )
                                 }
+                                .buttonStyle(.plain)
+                                .harmonyListRow(
+                                    isLast: tab.id == device.tabs.prefix(8).last?.id,
+                                    background: DesignTokens.pageBackground
+                                )
                             }
+                        } header: {
+                            Text("来自 \(device.deviceName) 的标签页")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(DesignTokens.textSecondary)
                         }
                     }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+            .harmonyThemedList(background: DesignTokens.pageBackground)
         }
     }
 
     private func open(_ url: String) {
         session.openInActiveTab(url)
         dismiss()
-    }
-
-    private func emptyState(_ text: String) -> some View {
-        ContentUnavailableView(
-            text,
-            systemImage: session.libraryTab == .bookmarks ? "bookmark" : "clock"
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -182,30 +211,13 @@ struct LibrarySearchBar: View {
     let identifier: String
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13))
-                .foregroundStyle(DesignTokens.textSecondary)
-            TextField(placeholder, text: $text)
-                .font(.system(size: 14))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier(identifier)
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.textSecondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .background(DesignTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        HarmonySearchField(
+            text: $text,
+            placeholder: placeholder,
+            identifier: identifier,
+            height: 40,
+            cornerRadius: 12
+        )
     }
 }
 
@@ -257,31 +269,39 @@ struct LibraryHistoryListView: View {
                 savedItems: savedItems
             )
             if results.isEmpty {
-                ContentUnavailableView("没有匹配的记录", systemImage: "clock")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HarmonyEmptyState(title: "没有匹配的记录", systemImage: "clock")
             } else {
                 List(results) { entry in
                     searchResultRow(entry)
+                        .harmonyListRow(
+                            isLast: entry.id == results.last?.id,
+                            background: DesignTokens.pageBackground
+                        )
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .harmonyThemedList(background: DesignTokens.pageBackground)
             }
         } else if history.isEmpty {
-            ContentUnavailableView("还没有历史记录", systemImage: "clock")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HarmonyEmptyState(title: "还没有历史记录", systemImage: "clock")
         } else {
             let groups = LibraryPolicy.groupedHistoryEntries(history)
             List {
                 ForEach(groups) { group in
-                    Section(group.title) {
+                    Section {
                         ForEach(group.entries) { entry in
                             historyRow(entry)
+                                .harmonyListRow(
+                                    isLast: entry.id == group.entries.last?.id,
+                                    background: DesignTokens.pageBackground
+                                )
                         }
+                    } header: {
+                        Text(group.title)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(DesignTokens.textSecondary)
                     }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+            .harmonyThemedList(background: DesignTokens.pageBackground)
         }
     }
 
@@ -391,6 +411,7 @@ struct LibraryRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title.isEmpty ? subtitle : title)
+                    .font(.system(size: 15))
                     .foregroundStyle(DesignTokens.textPrimary)
                     .lineLimit(1)
                 Text(subtitle)
@@ -402,10 +423,12 @@ struct LibraryRow: View {
             if let trailing {
                 Text(trailing)
                     .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(DesignTokens.textSecondary)
                     .lineLimit(1)
             }
         }
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
     }
 }

@@ -38,7 +38,7 @@ struct WideActionMenu: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(DesignTokens.border, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.14), radius: 18, y: 6)
+        .shadow(color: DesignTokens.shadowSoft, radius: 18, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("wide-action-menu")
     }
@@ -112,7 +112,7 @@ struct WideActionMenu: View {
             }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "shield.lefthook.filled")
+                Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.accent)
                 Text("本页清理 \(tabTotal) 次 · 累计 \(cumulative) 次")
