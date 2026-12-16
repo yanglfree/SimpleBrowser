@@ -5,6 +5,7 @@ import { unifiedDataChannel, uniformTypeDescriptor } from '@kit.ArkData';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { KeyCode } from '@kit.InputKit';
 import { image } from '@kit.ImageKit';
+import { connection } from '@kit.NetworkKit';
 import {
   DESKTOP_VIEWPORT_SCRIPT,
   FORCE_ZOOM_SCRIPT,
@@ -121,6 +122,7 @@ import {
   nativePermissionsForSiteResources
 } from '../services/SitePermissionPolicy';
 import { CertificateService } from '../services/CertificateService';
+import { classifyLoadError } from '../services/LoadErrorClassifier';
 import { AdsBlockService } from '../services/AdsBlockService';
 import { AppMetadataService } from '../services/AppMetadataService';
 import { FaviconService } from '../services/FaviconService';
@@ -5461,9 +5463,17 @@ struct Index {
     return true;
   }
 
+  private hasDefaultNetwork(): boolean | undefined {
+    try {
+      return connection.hasDefaultNetSync();
+    } catch (_error) {
+      return undefined;
+    }
+  }
+
   private handleLoadError(id: string, url: string, code: number, message: string): void {
     void this.failPendingArticleSave(id);
-    const kind: LoadErrorKind = Index.errorKindFor(code, message);
+    const kind: LoadErrorKind = classifyLoadError(code, message, url, this.hasDefaultNetwork());
     this.viewModel.updateTab(id, {
       isLoading: false,
       loadError: kind,
@@ -5481,18 +5491,30 @@ struct Index {
    * the DER certificate chain available so the panel can show a real summary.
    */
   private async handleSslError(id: string, url: string, code: SslError, chain: Array<Uint8Array>): Promise<void> {
+    void this.failPendingArticleSave(id);
     if (code === SslError.Invalid) {
+      const kind: LoadErrorKind = this.hasDefaultNetwork() === false
+        ? LoadErrorKind.Offline
+        : LoadErrorKind.SecureConnection;
+      this.viewModel.updateTab(id, {
+        isLoading: false,
+        loadError: kind,
+        failedUrl: url
+      });
+      this.refreshNavigationState(id);
+      this.syncTab(id);
       return;
     }
-    void this.failPendingArticleSave(id);
     Logger.warn(TAG, `SSL ${code} for tab ${id}`);
     const summary: CertificateSummary | undefined = await CertificateService.summarizeChain(chain);
     this.viewModel.updateTab(id, {
+      isLoading: false,
       loadError: LoadErrorKind.Certificate,
       failedUrl: url,
       securityState: SecurityState.CertificateError,
       certificate: summary
     });
+    this.refreshNavigationState(id);
     this.syncTab(id);
   }
 
@@ -5662,42 +5684,6 @@ struct Index {
 
   private activeErrorKind(): LoadErrorKind {
     return this.activeTab()?.loadError ?? LoadErrorKind.None;
-  }
-
-  private static errorKindFor(code: number, message: string): LoadErrorKind {
-    // Numeric net-error codes are the reliable signal; the message text is
-    // only a fallback for codes outside the known Chromium ranges.
-    if ((code >= -209 && code <= -200) || code === -107 || code === -113) {
-      return LoadErrorKind.Certificate;
-    }
-    if (code === -105 || code === -803) {
-      return LoadErrorKind.Dns;
-    }
-    if (code === -7 || code === -118) {
-      return LoadErrorKind.Timeout;
-    }
-    // No network / unreachable: the "请检查网络" family.
-    if (code === -106 || code === -21 || code === -100 || code === -101 ||
-      code === -102 || code === -109 || code === -130 || code === -138 ||
-      code === -324) {
-      return LoadErrorKind.Offline;
-    }
-    const value: string = message.toLowerCase();
-    if (value.includes('certificate') || value.includes('ssl')) {
-      return LoadErrorKind.Certificate;
-    }
-    if (value.includes('dns') || value.includes('resolve')) {
-      return LoadErrorKind.Dns;
-    }
-    if (value.includes('timeout') || value.includes('timed out') || value.includes('超时')) {
-      return LoadErrorKind.Timeout;
-    }
-    if (value.includes('offline') || value.includes('network') || value.includes('internet') ||
-      value.includes('网络') || value.includes('断网') || value.includes('离线') ||
-      value.includes('无法连接') || value.includes('连接失败')) {
-      return LoadErrorKind.Offline;
-    }
-    return LoadErrorKind.Unknown;
   }
 
   private static securityStateForUrl(url: string): SecurityState {

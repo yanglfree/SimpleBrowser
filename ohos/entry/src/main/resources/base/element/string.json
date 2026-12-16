@@ -487,6 +487,8 @@
     { "name": "error_dns_message", "value": "请检查网址是否正确，或确认网络已连接" },
     { "name": "error_certificate_title", "value": "连接证书异常" },
     { "name": "error_certificate_message", "value": "为保护你的隐私，浏览器不会自动绕过证书错误。" },
+    { "name": "error_secure_connection_title", "value": "无法建立安全连接" },
+    { "name": "error_secure_connection_message", "value": "可能是当前网络异常、代理或 VPN 问题，请检查网络后重试" },
     { "name": "error_unknown_title", "value": "页面加载失败" },
     { "name": "error_unknown_message", "value": "无法完成页面加载，请稍后重试。" },
     { "name": "resume_reading_title", "value": "继续上次阅读位置？" },

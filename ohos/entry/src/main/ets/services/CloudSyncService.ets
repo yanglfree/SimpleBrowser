@@ -1,4 +1,4 @@
-import { http } from '@kit.NetworkKit';
+import { connection, http } from '@kit.NetworkKit';
 import {
   ArticleTombstone,
   BookmarkFolder,
@@ -23,6 +23,7 @@ import {
   cloneSettings
 } from '../models/BrowserModels';
 import { SiteControl, SiteControlMode } from '../models/SiteControlModels';
+import { formatServiceError } from './LoadErrorClassifier';
 import { Logger } from '../utils/Logger';
 import { BrowserViewModel } from '../viewmodels/BrowserViewModel';
 import { AccountAuthService } from './AccountAuthService';
@@ -411,11 +412,20 @@ export class CloudSyncService {
       this.lastError = '并发冲突过多，请稍后重试';
       return false;
     } catch (error) {
-      Logger.warn(TAG, `Sync failed: ${String(error)}`);
-      this.lastError = String(error);
+      const formatted: string = formatServiceError(error as Object, this.hasDefaultNetwork());
+      Logger.warn(TAG, `Sync failed: ${formatted}`);
+      this.lastError = formatted;
       return false;
     } finally {
       this.isSyncing = false;
+    }
+  }
+
+  private hasDefaultNetwork(): boolean | undefined {
+    try {
+      return connection.hasDefaultNetSync();
+    } catch (_error) {
+      return undefined;
     }
   }
 

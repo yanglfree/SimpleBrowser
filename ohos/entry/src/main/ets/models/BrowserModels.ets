@@ -124,7 +124,8 @@ export enum LoadErrorKind {
   Dns = 3,
   Certificate = 4,
   Unknown = 5,
-  Crash = 6
+  Crash = 6,
+  SecureConnection = 7
 }
 
 export enum SecurityState {

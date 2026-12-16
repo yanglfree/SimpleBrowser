@@ -276,7 +276,7 @@ final class AccountService: ObservableObject {
             if http.statusCode == 200 { return true }
             errorMessage = json["error"] as? String ?? "验证码发送失败"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadErrorKind.conciseMessage(for: error)
         }
         return false
     }
@@ -341,7 +341,7 @@ final class AccountService: ObservableObject {
                    nsFallback.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
                     return false
                 }
-                errorMessage = fallbackError.localizedDescription
+                errorMessage = PageLoadErrorKind.conciseMessage(for: fallbackError)
                 return false
             }
         }
@@ -357,7 +357,7 @@ final class AccountService: ObservableObject {
             let ticket = try await oauth.performWebOAuth(provider: "google", baseURL: Self.primaryBaseURL)
             return await performAuthPost(path: "/api/auth/oauth/exchange", body: ["ticket": ticket])
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadErrorKind.conciseMessage(for: error)
             return false
         }
     }
@@ -393,7 +393,7 @@ final class AccountService: ObservableObject {
             }
             errorMessage = json["error"] as? String ?? "认证失败"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadErrorKind.conciseMessage(for: error)
         }
         return false
     }
@@ -415,7 +415,7 @@ final class AccountService: ObservableObject {
                 errorMessage = json["error"] as? String ?? "解绑失败"
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadErrorKind.conciseMessage(for: error)
         }
     }
 
@@ -517,7 +517,7 @@ final class AccountService: ObservableObject {
             let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             errorMessage = json["error"] as? String ?? "注销失败"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadErrorKind.conciseMessage(for: error)
         }
         return false
     }

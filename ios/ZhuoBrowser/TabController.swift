@@ -13,6 +13,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var installedRuleLists: Set<String>
     private var navigationStartedAt: TimeInterval?
     private var kvoObservations: [NSKeyValueObservation] = []
+    var networkAvailabilityProvider: (() -> Bool?)?
 
     init(
         tab: BrowserTab,
@@ -882,19 +883,31 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func recordLoadFailure(_ webView: WKWebView, error: Error) {
-        navigationStartedAt = nil
-        let loadError = PageLoadErrorKind.classify(error)
         let currentURL = session?.tab(id)?.url ?? webView.url?.absoluteString ?? ""
-        let failingURL = PageLoadErrorKind.failingURLString(from: error, fallback: currentURL)
+        let failingURLString = PageLoadErrorKind.failingURLString(from: error, fallback: currentURL)
+        let networkAvailable = networkAvailabilityProvider?() ?? NetworkReachabilityMonitor.shared.isNetworkAvailable
+        let loadError = PageLoadErrorKind.classify(
+            error,
+            failingURL: URL(string: failingURLString),
+            isNetworkAvailable: networkAvailable
+        )
+        if loadError == .none {
+            if !webView.isLoading {
+                session?.update(tabID: id) { tab in
+                    tab.isLoading = false
+                }
+            }
+            return
+        }
+
+        navigationStartedAt = nil
         session?.update(tabID: id) { tab in
             tab.isLoading = false
             tab.canGoBack = webView.canGoBack
             tab.canGoForward = webView.canGoForward
-            if loadError != .none {
-                tab.loadError = loadError
-                if !failingURL.isEmpty {
-                    tab.failedURL = failingURL
-                }
+            tab.loadError = loadError
+            if !failingURLString.isEmpty {
+                tab.failedURL = failingURLString
             }
             if loadError == .certificate || SiteSecurityPolicy.isCertificateError(error) {
                 tab.securityState = .certificateError

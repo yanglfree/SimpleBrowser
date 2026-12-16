@@ -318,7 +318,7 @@ final class DownloadStore: NSObject, ObservableObject, WKDownloadDelegate {
         }
         mutate(id) { task in
             task.status = .failed
-            task.error = error.localizedDescription
+            task.error = PageLoadErrorKind.conciseMessage(for: error)
             task.resumeData = resumeData
         }
         let failed = task(id)

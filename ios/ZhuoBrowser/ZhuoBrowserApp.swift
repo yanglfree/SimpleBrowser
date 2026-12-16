@@ -2,6 +2,10 @@ import SwiftUI
 
 @main
 struct ZhuoBrowserApp: App {
+    init() {
+        NetworkReachabilityMonitor.shared.startIfNeeded()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

@@ -603,7 +603,7 @@ final class CloudSyncService {
                 remoteDevices = decoded
             }
         } catch {
-            account.updateSyncState(error: "同步拉取失败：\(error.localizedDescription)")
+            account.updateSyncState(error: "同步拉取失败：\(PageLoadErrorKind.conciseMessage(for: error))")
             return
         }
 
@@ -767,7 +767,7 @@ final class CloudSyncService {
                 account.updateSyncState(remoteTabs: remoteDevices, error: nil, syncedNow: true)
                 return
             } catch {
-                account.updateSyncState(error: "同步推送失败：\(error.localizedDescription)")
+                account.updateSyncState(error: "同步推送失败：\(PageLoadErrorKind.conciseMessage(for: error))")
                 return
             }
         }

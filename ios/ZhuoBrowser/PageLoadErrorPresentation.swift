@@ -40,6 +40,26 @@ struct PageLoadErrorPresentation: Equatable {
             message = "页面渲染进程意外退出，请重新加载"
             symbolName = "icloud.slash"
             showsSecurityDetails = false
+        case .redirectLoop:
+            title = "重定向次数过多"
+            message = "该网页重定向次数过多，可尝试清除网站数据后重试"
+            symbolName = "arrow.triangle.2.circlepath"
+            showsSecurityDetails = false
+        case .invalidURL:
+            title = "网址无效"
+            message = "无法识别该网址，请检查地址拼写后重试"
+            symbolName = "link"
+            showsSecurityDetails = false
+        case .blocked:
+            title = "页面加载已被阻止"
+            message = "此页面已被内容拦截器或安全策略阻止加载"
+            symbolName = "hand.raised"
+            showsSecurityDetails = false
+        case .authRequired:
+            title = "需要身份验证"
+            message = "访问此页面需要身份验证，请重新加载并输入凭据"
+            symbolName = "person.crop.circle.badge.exclamationmark"
+            showsSecurityDetails = false
         case .unknown:
             title = "页面加载失败"
             message = "无法完成页面加载，请稍后重试。"

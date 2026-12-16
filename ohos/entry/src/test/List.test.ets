@@ -39,6 +39,7 @@ import quickSiteSemanticTest from './QuickSiteSemantic.test';
 import cookiePersistenceTest from './CookiePersistence.test';
 import webKernelServiceTest from './WebKernelService.test';
 import accountSyncPolicyTest from './AccountSyncPolicy.test';
+import loadErrorClassifierTest from './LoadErrorClassifier.test';
 
 export default function testsuite(): void {
   adsBlockServiceTest();
@@ -82,4 +83,5 @@ export default function testsuite(): void {
   quickSiteSemanticTest();
   cookiePersistenceTest();
   accountSyncPolicyTest();
+  loadErrorClassifierTest();
 }

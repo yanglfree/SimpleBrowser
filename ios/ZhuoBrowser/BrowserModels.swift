@@ -1,4 +1,46 @@
 import Foundation
+import Network
+
+final class NetworkReachabilityMonitor {
+    static let shared = NetworkReachabilityMonitor()
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "com.youdroid.zhuobrowser.ios.network-reachability", qos: .utility)
+    private var monitor: NWPathMonitor?
+    private var isStarted = false
+    private var latestStatus: NWPath.Status?
+
+    private init() {}
+
+    var isNetworkAvailable: Bool? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isStarted, let status = latestStatus else { return nil }
+        return status == .satisfied
+    }
+
+    func startIfNeeded() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            return
+        }
+        lock.lock()
+        if isStarted {
+            lock.unlock()
+            return
+        }
+        isStarted = true
+        let newMonitor = NWPathMonitor()
+        newMonitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            self.lock.lock()
+            self.latestStatus = path.status
+            self.lock.unlock()
+        }
+        self.monitor = newMonitor
+        lock.unlock()
+        newMonitor.start(queue: queue)
+    }
+}
 
 enum PageLoadErrorKind: String, Codable, Equatable {
     case none
@@ -8,8 +50,14 @@ enum PageLoadErrorKind: String, Codable, Equatable {
     case secureConnection
     case certificate
     case crash
+    case redirectLoop
+    case invalidURL
+    case blocked
+    case authRequired
     case unknown
 
+    private static let cfNetworkDomain = "kCFErrorDomainCFNetwork"
+    private static let webKitErrorDomain = "WebKitErrorDomain"
     private static let sslCertErrorCodes: Set<Int> = [
         -9807, -9808, -9812, -9813, -9814, -9815, -9825, -9826,
         -9843, -9844, -9845, -9846, -9848, -67818, -67843, -67602, -67820
@@ -18,40 +66,162 @@ enum PageLoadErrorKind: String, Codable, Equatable {
     private static let posixConnectionLostCodes: Set<Int> = [32, 50, 51, 52, 53, 54, 57, 61, 64, 65]
     private static let cfNetworkProxyCodes: Set<Int> = [302, 306, 308, 309, 310]
 
-    static func classify(_ error: Error) -> PageLoadErrorKind {
+    static func isLoopbackOrLocalURL(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        if url.isFileURL {
+            return true
+        }
+        guard let host = url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty else {
+            return false
+        }
+        return host == "localhost"
+            || host == "127.0.0.1"
+            || host == "0.0.0.0"
+            || host == "::1"
+            || host == "[::1]"
+    }
+
+    static func classify(
+        _ error: Error,
+        failingURL: URL? = nil,
+        isNetworkAvailable: Bool? = nil
+    ) -> PageLoadErrorKind {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
             return .none
         }
-        if nsError.domain == "WebKitErrorDomain" && (nsError.code == 102 || nsError.code == 204) {
+        if nsError.domain == webKitErrorDomain && (nsError.code == 102 || nsError.code == 204) {
             return .none
         }
-        if (nsError.domain == NSURLErrorDomain || nsError.domain == "kCFErrorDomainCFNetwork"),
+
+        let effectiveURL = failingURL ?? extractFailingURL(from: nsError)
+        let offline = (isNetworkAvailable == false) && !isLoopbackOrLocalURL(effectiveURL)
+
+        // 1. Explicit certificate errors must never be masked by offline state.
+        if nsError.domain == NSURLErrorDomain || nsError.domain == cfNetworkDomain {
+            switch nsError.code {
+            case NSURLErrorServerCertificateHasBadDate,
+                 NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorServerCertificateHasUnknownRoot,
+                 NSURLErrorServerCertificateNotYetValid,
+                 NSURLErrorClientCertificateRejected,
+                 NSURLErrorClientCertificateRequired:
+                return .certificate
+            default:
+                break
+            }
+        }
+
+        // 2. Ambiguous TLS handshake failures (-1200) inspect underlying stream/OSStatus/network clues.
+        if (nsError.domain == NSURLErrorDomain || nsError.domain == cfNetworkDomain),
            nsError.code == NSURLErrorSecureConnectionFailed {
-            return classifySecureConnectionFailure(nsError)
+            return classifySecureConnectionFailure(nsError, isOffline: offline)
         }
-        let code = (error as? URLError)?.code
-        switch code {
-        case .cancelled:
-            return .none
-        case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,
-             .internationalRoamingOff, .dataNotAllowed:
+
+        // 3. Non-network URL / redirect / auth / blocked errors (never overridden by offline state).
+        if nsError.domain == NSURLErrorDomain {
+            switch nsError.code {
+            case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
+                return .invalidURL
+            case NSURLErrorHTTPTooManyRedirects, NSURLErrorRedirectToNonExistentLocation:
+                return .redirectLoop
+            case NSURLErrorUserCancelledAuthentication, NSURLErrorUserAuthenticationRequired:
+                return .authRequired
+            default:
+                break
+            }
+        } else if nsError.domain == webKitErrorDomain {
+            switch nsError.code {
+            case 101:
+                return .invalidURL
+            case 104:
+                return .blocked
+            default:
+                break
+            }
+        }
+
+        // 4. Whole-machine offline override for network-dependent errors.
+        if offline {
             return .offline
-        case .timedOut:
-            return .timeout
-        case .cannotFindHost, .dnsLookupFailed:
-            return .dns
-        case .serverCertificateHasBadDate,
-             .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
-             .serverCertificateNotYetValid, .clientCertificateRejected,
-             .clientCertificateRequired:
-            return .certificate
-        default:
-            return .unknown
         }
+
+        // 5. Remaining domain/code mappings.
+        if nsError.domain == NSURLErrorDomain || nsError.domain == cfNetworkDomain {
+            switch nsError.code {
+            case NSURLErrorNotConnectedToInternet,
+                 NSURLErrorNetworkConnectionLost,
+                 NSURLErrorCannotConnectToHost,
+                 NSURLErrorInternationalRoamingOff,
+                 NSURLErrorCallIsActive,
+                 NSURLErrorDataNotAllowed:
+                return .offline
+            case let code where nsError.domain == cfNetworkDomain && (cfNetworkProxyCodes.contains(code) || (120...129).contains(code)):
+                return .offline
+            case NSURLErrorTimedOut:
+                return .timeout
+            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                return .dns
+            case 1, 2 where nsError.domain == cfNetworkDomain:
+                return .dns
+            default:
+                break
+            }
+        }
+
+        return .unknown
     }
 
-    private static func classifySecureConnectionFailure(_ nsError: NSError) -> PageLoadErrorKind {
+    static func conciseMessage(
+        for error: Error,
+        isNetworkAvailable: Bool? = NetworkReachabilityMonitor.shared.isNetworkAvailable
+    ) -> String {
+        let nsError = error as NSError
+        if (nsError.domain == "com.apple.AuthenticationServices.AuthorizationError" && nsError.code == 1001)
+            || (nsError.domain == "com.apple.AuthenticationServices.WebAuthenticationSession" && nsError.code == 1) {
+            return "已取消登录"
+        }
+
+        let networkDomains: Set<String> = [
+            NSURLErrorDomain,
+            cfNetworkDomain,
+            webKitErrorDomain,
+            NSPOSIXErrorDomain,
+            NSOSStatusErrorDomain
+        ]
+        if networkDomains.contains(nsError.domain) {
+            let kind = classify(error, isNetworkAvailable: isNetworkAvailable)
+            switch kind {
+            case .none:
+                return "已取消操作"
+            case .offline:
+                return "当前设备似乎未连接到互联网，请检查网络或代理设置后重试。"
+            case .timeout:
+                return "请求超时，请检查当前网络状况后重试。"
+            case .dns:
+                return "无法解析服务器域名，请检查网络连接或 DNS 设置。"
+            case .secureConnection:
+                return "无法建立安全连接 (HTTPS)，请检查网络或代理/VPN 设置后重试。"
+            case .certificate:
+                return "安全证书验证失败，请检查网络环境或系统时间。"
+            case .redirectLoop:
+                return "重定向次数过多，无法完成请求。"
+            case .invalidURL:
+                return "无效的请求地址。"
+            case .blocked:
+                return "请求已被安全策略阻止。"
+            case .authRequired:
+                return "需要有效的身份验证凭据。"
+            case .crash, .unknown:
+                break
+            }
+        }
+
+        return nsError.localizedDescription.isEmpty ? "操作失败，请稍后重试。" : nsError.localizedDescription
+    }
+
+    private static func classifySecureConnectionFailure(_ nsError: NSError, isOffline: Bool) -> PageLoadErrorKind {
         var current: NSError? = nsError
         var depth = 0
         while let candidate = current, depth < 5 {
@@ -65,14 +235,14 @@ enum PageLoadErrorKind: String, Codable, Equatable {
                         return .certificate
                     }
                     if streamCode == -9847 {
-                        return .timeout
+                        return isOffline ? .offline : .timeout
                     }
                     if sslTransportResetCodes.contains(streamCode) {
                         return .offline
                     }
                 } else if streamDomain == 1 {
                     if streamCode == 60 {
-                        return .timeout
+                        return isOffline ? .offline : .timeout
                     }
                     if posixConnectionLostCodes.contains(streamCode) {
                         return .offline
@@ -85,15 +255,15 @@ enum PageLoadErrorKind: String, Codable, Equatable {
             }
             if candidate.domain == NSPOSIXErrorDomain {
                 if candidate.code == 60 {
-                    return .timeout
+                    return isOffline ? .offline : .timeout
                 }
                 if posixConnectionLostCodes.contains(candidate.code) {
                     return .offline
                 }
             }
-            if candidate.domain == "kCFErrorDomainCFNetwork" {
+            if candidate.domain == cfNetworkDomain {
                 if candidate.code == 1 || candidate.code == 2 {
-                    return .dns
+                    return isOffline ? .offline : .dns
                 }
                 if cfNetworkProxyCodes.contains(candidate.code) || (120...129).contains(candidate.code) {
                     return .offline
@@ -105,12 +275,13 @@ enum PageLoadErrorKind: String, Codable, Equatable {
                      NSURLErrorNetworkConnectionLost,
                      NSURLErrorCannotConnectToHost,
                      NSURLErrorInternationalRoamingOff,
+                     NSURLErrorCallIsActive,
                      NSURLErrorDataNotAllowed:
                     return .offline
                 case NSURLErrorTimedOut:
-                    return .timeout
+                    return isOffline ? .offline : .timeout
                 case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-                    return .dns
+                    return isOffline ? .offline : .dns
                 default:
                     break
                 }
@@ -124,7 +295,21 @@ enum PageLoadErrorKind: String, Codable, Equatable {
             return .certificate
         }
 
+        if isOffline {
+            return .offline
+        }
+
         return .secureConnection
+    }
+
+    private static func extractFailingURL(from nsError: NSError) -> URL? {
+        if let failingURL = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
+            return failingURL
+        }
+        if let failingString = nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String {
+            return URL(string: failingString)
+        }
+        return nil
     }
 
     static func failingURLString(from error: Error, fallback: String) -> String {

@@ -3,7 +3,7 @@ import { authentication } from '@kit.AccountKit';
 import { util } from '@kit.ArkTS';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { i18n } from '@kit.LocalizationKit';
-import { http } from '@kit.NetworkKit';
+import { connection, http } from '@kit.NetworkKit';
 import { asset } from '@kit.AssetStoreKit';
 import preferences from '@ohos.data.preferences';
 import {
@@ -19,6 +19,7 @@ import {
   ProPlan
 } from '../models/ProModels';
 import { Logger } from '../utils/Logger';
+import { formatServiceError } from './LoadErrorClassifier';
 import { ProEntitlementApiService } from './ProEntitlementApiService';
 import { isGoogleSignInAvailable, resolveHarmonyAuthProviders } from './RegionAuthPolicy';
 
@@ -233,7 +234,7 @@ export class AccountAuthService {
       }
       this.lastError = this.stringField(res.payload['error']) || '验证码发送失败';
     } catch (error) {
-      this.lastError = String(error);
+      this.lastError = formatServiceError(error as Object, this.hasDefaultNetwork());
     }
     return false;
   }
@@ -299,7 +300,10 @@ export class AccountAuthService {
       };
       return await this.performAuthPost(context, '/api/auth/oauth/native', payload, this.token);
     } catch (error) {
-      this.lastError = `华为账号登录不可用：${String(error)}`;
+      const formatted: string = formatServiceError(error as Object, this.hasDefaultNetwork());
+      this.lastError = formatted === '已取消华为账号登录'
+        ? formatted
+        : `华为账号登录不可用：${formatted}`;
       return false;
     }
   }
@@ -447,9 +451,17 @@ export class AccountAuthService {
       }
       this.lastError = this.stringField(res.payload['error']) || '账号注销失败';
     } catch (error) {
-      this.lastError = String(error);
+      this.lastError = formatServiceError(error as Object, this.hasDefaultNetwork());
     }
     return false;
+  }
+
+  private hasDefaultNetwork(): boolean | undefined {
+    try {
+      return connection.hasDefaultNetSync();
+    } catch (_error) {
+      return undefined;
+    }
   }
 
   async requestJson(
@@ -459,7 +471,7 @@ export class AccountAuthService {
     bearerToken?: string
   ): Promise<HttpJsonResponse> {
     const bases: string[] = [PRIMARY_AUTH_BASE_URL, FALLBACK_AUTH_BASE_URL];
-    let lastErr: string = 'network_unavailable';
+    let lastRawError: Object | null = null;
     for (let i = 0; i < bases.length; i++) {
       const url: string = `${bases[i]}${path}`;
       const client: http.HttpRequest = http.createHttp();
@@ -484,12 +496,12 @@ export class AccountAuthService {
           payload: normalized
         };
       } catch (err) {
-        lastErr = String(err);
+        lastRawError = err as Object;
       } finally {
         client.destroy();
       }
     }
-    throw new Error(lastErr);
+    throw new Error(formatServiceError(lastRawError ?? new Error('network_unavailable'), this.hasDefaultNetwork()));
   }
 
   private async performAuthPost(
@@ -518,7 +530,7 @@ export class AccountAuthService {
       }
       this.lastError = this.stringField(res.payload['error']) || '认证失败，请重试';
     } catch (error) {
-      this.lastError = String(error);
+      this.lastError = formatServiceError(error as Object, this.hasDefaultNetwork());
     }
     return false;
   }

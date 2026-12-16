@@ -90,7 +90,8 @@ export struct ErrorStatePanel {
     return this.kind === LoadErrorKind.Offline ||
       this.kind === LoadErrorKind.Timeout ||
       this.kind === LoadErrorKind.Dns ||
-      this.kind === LoadErrorKind.Crash;
+      this.kind === LoadErrorKind.Crash ||
+      this.kind === LoadErrorKind.SecureConnection;
   }
 
   private iconFor(kind: LoadErrorKind): IconName {
@@ -113,6 +114,9 @@ export struct ErrorStatePanel {
     if (this.kind === LoadErrorKind.Certificate) {
       return $r('app.string.error_certificate_title');
     }
+    if (this.kind === LoadErrorKind.SecureConnection) {
+      return $r('app.string.error_secure_connection_title');
+    }
     if (this.kind === LoadErrorKind.Crash) {
       return $r('app.string.error_crash_title');
     }
@@ -131,6 +135,9 @@ export struct ErrorStatePanel {
     }
     if (this.kind === LoadErrorKind.Certificate) {
       return $r('app.string.error_certificate_message');
+    }
+    if (this.kind === LoadErrorKind.SecureConnection) {
+      return $r('app.string.error_secure_connection_message');
     }
     if (this.kind === LoadErrorKind.Crash) {
       return $r('app.string.error_crash_message');

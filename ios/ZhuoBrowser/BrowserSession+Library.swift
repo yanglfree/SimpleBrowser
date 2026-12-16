@@ -635,14 +635,15 @@ extension BrowserSession {
                     self.flash("重试失败，已保留原文章")
                 } else {
                     let failureKind = ArticleImportFailurePolicy.classify(error)
+                    let friendlyMessage = PageLoadErrorKind.conciseMessage(for: error)
                     _ = try? await self.articles.saveFailure(
                         id: existingArticleID,
                         url: urlString,
                         title: nil,
                         failure: failureKind,
-                        message: error.localizedDescription
+                        message: friendlyMessage
                     )
-                    self.flash("保存失败: \(error.localizedDescription)")
+                    self.flash("保存失败: \(friendlyMessage)")
                 }
             }
         }
@@ -695,13 +696,14 @@ extension BrowserSession {
                 self.flash("已保存离线文章\(suffix)")
             } catch {
                 let failureKind = ArticleImportFailurePolicy.classify(error)
+                let friendlyMessage = PageLoadErrorKind.conciseMessage(for: error)
                 _ = try? await self.articles.saveFailure(
                     url: expectedURL,
                     title: tab.title,
                     failure: failureKind,
-                    message: error.localizedDescription
+                    message: friendlyMessage
                 )
-                self.flash(error.localizedDescription)
+                self.flash(friendlyMessage)
             }
         }
     }
@@ -717,7 +719,7 @@ enum ArticleImportLoadError: LocalizedError {
         case .timedOut:
             return "网页载入超时"
         case let .navigationFailed(error):
-            return error.localizedDescription
+            return PageLoadErrorKind.conciseMessage(for: error)
         case .processTerminated:
             return "网页渲染进程意外退出"
         }
