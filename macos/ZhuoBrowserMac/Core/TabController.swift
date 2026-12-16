@@ -97,6 +97,9 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Optional closure used in unit tests or custom integrations to intercept auth challenges
     public var authChallengeHandler: ((URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?))?
 
+    /// Optional closure used in unit tests or custom integrations to override whole-machine network reachability checks.
+    public var networkAvailabilityProvider: (() -> Bool?)?
+
     private var progressObservation: NSKeyValueObservation?
     private var titleObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
@@ -390,7 +393,7 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if !URLPolicy.isBlankURL(targetURL.absoluteString) {
             lastTargetURL = targetURL
             lastNavigationFailed = false
-            session?.updateTab(tabID) { $0.loadErrorDescription = nil }
+            session?.updateTab(tabID) { $0.loadError = nil }
         }
         ensurePageExtensionBridgeIfNeeded(for: targetURL, on: webView.configuration.userContentController)
         if targetURL.isFileURL {
@@ -839,14 +842,14 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         session?.updateTab(tabID) { tab in
             tab.isLoading = true
             tab.loadingProgress = 0.1
-            tab.loadErrorDescription = nil
+            tab.loadError = nil
         }
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hasCommittedNavigation = true
         session?.updateTab(tabID) { tab in
-            tab.loadErrorDescription = nil
+            tab.loadError = nil
         }
     }
 
@@ -891,6 +894,7 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         session?.updateTab(tabID) { tab in
             tab.isLoading = false
             tab.loadingProgress = 1.0
+            tab.loadError = nil
             if !resolvedTitle.isEmpty {
                 tab.title = resolvedTitle
             }
@@ -961,52 +965,60 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
+    public static func pageLoadError(
+        for error: Error,
+        failingURL: URL? = nil,
+        isNetworkAvailable: Bool? = nil
+    ) -> PageLoadError? {
+        PageLoadError.from(error, failingURL: failingURL, isNetworkAvailable: isNetworkAvailable)
+    }
+
     public static func userFacingErrorMessage(for error: Error) -> String? {
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-            return nil
-        }
-        // WebKit frame-load interrupted by policy change (e.g. download handoff)
-        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
-            return nil
-        }
-        switch (nsError.domain, nsError.code) {
-        case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet):
-            return "似乎已断开与互联网的连接，请检查网络设置后重试。"
-        case (NSURLErrorDomain, NSURLErrorCannotFindHost), (NSURLErrorDomain, NSURLErrorDNSLookupFailed):
-            return "找不到该服务器域名，请检查网址拼写或 DNS 设置。"
-        case (NSURLErrorDomain, NSURLErrorTimedOut):
-            return "请求超时，目标服务器响应时间过长。"
-        case (NSURLErrorDomain, NSURLErrorSecureConnectionFailed),
-             (NSURLErrorDomain, NSURLErrorServerCertificateUntrusted),
-             (NSURLErrorDomain, NSURLErrorServerCertificateHasBadDate),
-             (NSURLErrorDomain, NSURLErrorServerCertificateHasUnknownRoot):
-            return "安全连接 (HTTPS) 验证失败，证书不受信任或已过期。"
-        default:
-            return nsError.localizedDescription.isEmpty ? "无法打开该网页。" : nsError.localizedDescription
-        }
+        PageLoadError.from(error)?.message
     }
 
     /// Handles a navigation failure while preserving the intended target URL on the tab
     /// so the address bar never reverts to `about:blank` and `Cmd+R` can retry the URL.
     public func handleNavigationFailure(_ error: Error, wasRestoring: Bool = false) {
+        if PageLoadError.isIgnorableNavigationError(error) {
+            if wasRestoring {
+                restoreWatchdog?.cancel()
+                restoreWatchdog = nil
+                isRestoringFromSnapshot = false
+            }
+            if webView?.isLoading != true {
+                session?.updateTab(tabID) { tab in
+                    tab.isLoading = false
+                }
+            }
+            return
+        }
+
         restoreWatchdog?.cancel()
         restoreWatchdog = nil
         isRestoringFromSnapshot = false
         lastNavigationFailed = true
 
-        if let failingURL = Self.extractFailingURL(from: error) {
+        let failingURL = Self.extractFailingURL(from: error)
+        if let failingURL {
             lastTargetURL = failingURL
         }
 
         let willFallbackFromRestore = wasRestoring && !didAttemptRestoreFallback && restoreFallbackURL != nil
-        let errorMessage = willFallbackFromRestore ? nil : Self.userFacingErrorMessage(for: error)
+        let networkAvailable = networkAvailabilityProvider?() ?? NetworkReachabilityMonitor.shared.isNetworkAvailable
+        let loadError = willFallbackFromRestore
+            ? nil
+            : Self.pageLoadError(
+                for: error,
+                failingURL: failingURL ?? lastTargetURL,
+                isNetworkAvailable: networkAvailable
+            )
 
         let preservedURLString = lastTargetURL?.absoluteString
         session?.updateTab(tabID) { tab in
             tab.isLoading = false
-            if let errorMessage {
-                tab.loadErrorDescription = errorMessage
+            if let loadError {
+                tab.loadError = loadError
             }
             if let preserved = preservedURLString,
                !preserved.isEmpty,

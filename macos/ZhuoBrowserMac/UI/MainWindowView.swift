@@ -68,10 +68,10 @@ public struct MainWindowView: View {
 
                 if let tab = session.activeTab,
                    !isHomeActive,
-                   let errorDescription = tab.loadErrorDescription {
+                   let loadError = tab.loadError {
                     LoadErrorOverlayView(
                         urlString: tab.url,
-                        errorMessage: errorDescription,
+                        error: loadError,
                         onRetry: { session.reloadActiveTab() },
                         onGoHome: { session.goHomeActiveTab() }
                     )
@@ -186,7 +186,7 @@ private struct FindBarView: View {
 /// Native fallback error surface displayed when a main-frame navigation fails.
 private struct LoadErrorOverlayView: View {
     let urlString: String
-    let errorMessage: String
+    let error: PageLoadError
     let onRetry: () -> Void
     let onGoHome: () -> Void
 
@@ -195,14 +195,14 @@ private struct LoadErrorOverlayView: View {
             Color(nsColor: .windowBackgroundColor)
 
             VStack(spacing: 16) {
-                Image(systemName: "wifi.exclamationmark")
+                Image(systemName: error.kind.symbolName)
                     .font(.system(size: 40))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(error.kind.isSecurityWarning ? .orange : .secondary)
 
-                Text("无法打开此页面")
+                Text(error.title)
                     .font(.system(size: 20, weight: .bold))
 
-                Text(errorMessage)
+                Text(error.message)
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -219,6 +219,13 @@ private struct LoadErrorOverlayView: View {
                         .background(Color.secondary.opacity(0.08))
                         .cornerRadius(6)
                         .frame(maxWidth: 460)
+                }
+
+                if let diagnosticCode = error.diagnosticCode, !diagnosticCode.isEmpty {
+                    Text(diagnosticCode)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary.opacity(0.65))
+                        .textSelection(.enabled)
                 }
 
                 HStack(spacing: 12) {

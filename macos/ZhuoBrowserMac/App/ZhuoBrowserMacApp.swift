@@ -14,6 +14,7 @@ final class ZhuoBrowserMacAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !RuntimeEnvironment.isRunningUnitTests else { return }
+        NetworkReachabilityMonitor.shared.startIfNeeded()
         DefaultBrowserManager.shared.ensureRegisteredWithLaunchServices()
         DefaultBrowserManager.shared.refreshStatus()
         installTerminationSignalHandlers()

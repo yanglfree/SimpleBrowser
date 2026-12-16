@@ -23,7 +23,11 @@ public struct BrowserTab: Identifiable, Codable, Equatable {
     /// visible, so the user can keep reading or refresh on demand.
     public var isSnapshotStale: Bool
     /// Non-nil when the most recent main-frame navigation failed with a user-visible error.
-    public var loadErrorDescription: String?
+    public var loadError: PageLoadError?
+
+    public var loadErrorDescription: String? {
+        loadError?.message
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -41,7 +45,7 @@ public struct BrowserTab: Identifiable, Codable, Equatable {
         isReaderModeActive: Bool = false,
         readerContentHTML: String? = nil,
         isSnapshotStale: Bool = false,
-        loadErrorDescription: String? = nil
+        loadError: PageLoadError? = nil
     ) {
         self.id = id
         self.url = url
@@ -58,7 +62,7 @@ public struct BrowserTab: Identifiable, Codable, Equatable {
         self.isReaderModeActive = isReaderModeActive
         self.readerContentHTML = readerContentHTML
         self.isSnapshotStale = isSnapshotStale
-        self.loadErrorDescription = loadErrorDescription
+        self.loadError = loadError
     }
 
     public var isHome: Bool {

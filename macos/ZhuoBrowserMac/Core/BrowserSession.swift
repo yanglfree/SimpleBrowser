@@ -571,7 +571,7 @@ public final class BrowserSession: ObservableObject {
             stateStore.removeSnapshot(for: activeID)
             tabs[index].title = tabs[index].isPrivate ? "无痕新标签" : "新标签页"
             tabs[index].scrollPositionY = 0
-            tabs[index].loadErrorDescription = nil
+            tabs[index].loadError = nil
             publishMemoryStats()
             return
         }
