@@ -14,6 +14,11 @@ public enum PageLoadErrorKind: String, Codable, Equatable {
     case redirectLoop
     case invalidURL
     case serverResponse
+    case crash
+    case fileError
+    case authRequired
+    case blocked
+    case unsupportedContent
     case unknown
 
     public var symbolName: String {
@@ -38,6 +43,16 @@ public enum PageLoadErrorKind: String, Codable, Equatable {
             return "link"
         case .serverResponse:
             return "exclamationmark.icloud"
+        case .crash:
+            return "exclamationmark.triangle"
+        case .fileError:
+            return "questionmark.folder"
+        case .authRequired:
+            return "person.crop.circle.badge.exclamationmark"
+        case .blocked:
+            return "hand.raised"
+        case .unsupportedContent:
+            return "doc.plaintext"
         case .unknown:
             return "exclamationmark.triangle"
         }
@@ -54,17 +69,69 @@ public struct PageLoadError: Codable, Equatable {
     public let title: String
     public let message: String
     public let diagnosticCode: String?
+    public let httpFallbackURL: String?
 
     public init(
         kind: PageLoadErrorKind,
         title: String,
         message: String,
-        diagnosticCode: String? = nil
+        diagnosticCode: String? = nil,
+        httpFallbackURL: String? = nil
     ) {
         self.kind = kind
         self.title = title
         self.message = message
         self.diagnosticCode = diagnosticCode
+        self.httpFallbackURL = httpFallbackURL
+    }
+
+    public static func webContentProcessTerminated() -> PageLoadError {
+        PageLoadError(
+            kind: .crash,
+            title: "网页已停止运行",
+            message: "页面渲染进程意外退出，请重新加载。",
+            diagnosticCode: "WebContentProcessTerminated"
+        )
+    }
+
+    public func withHTTPUpgradeFallback(_ fallbackURLString: String) -> PageLoadError {
+        PageLoadError(
+            kind: .secureConnection,
+            title: "此网站可能不支持安全连接 (HTTPS)",
+            message: "浏览器已自动尝试通过 HTTPS 访问此网站但未能连接，该网站可能仅支持 HTTP。你可以返回主页，或手动以非加密 HTTP 继续访问。",
+            diagnosticCode: diagnosticCode,
+            httpFallbackURL: fallbackURLString
+        )
+    }
+
+    public static func conciseMessage(
+        for error: Error,
+        isNetworkAvailable: Bool? = NetworkReachabilityMonitor.shared.isNetworkAvailable
+    ) -> String {
+        let nsError = error as NSError
+        if (nsError.domain == "com.apple.AuthenticationServices.AuthorizationError" && nsError.code == 1001)
+            || (nsError.domain == "com.apple.AuthenticationServices.WebAuthenticationSession" && nsError.code == 1) {
+            return "已取消登录"
+        }
+
+        let networkDomains: Set<String> = [
+            NSURLErrorDomain,
+            cfNetworkDomain,
+            webKitErrorDomain,
+            NSPOSIXErrorDomain,
+            NSOSStatusErrorDomain
+        ]
+        if networkDomains.contains(nsError.domain) {
+            if isIgnorableNavigationError(error) {
+                return "已取消操作"
+            }
+            if let classified = from(error, isNetworkAvailable: isNetworkAvailable),
+               classified.kind != .unknown {
+                return classified.message
+            }
+        }
+
+        return nsError.localizedDescription.isEmpty ? "操作失败，请稍后重试。" : nsError.localizedDescription
     }
 
     private static let cfNetworkDomain = "kCFErrorDomainCFNetwork"
@@ -165,7 +232,7 @@ public struct PageLoadError: Codable, Equatable {
             }
         }
 
-        // 3. Non-network URL / redirect / ATS policy errors (never overridden by offline state).
+        // 3. Non-network URL / file / auth / redirect / WebKit policy errors (never overridden by offline state).
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
             case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
@@ -173,6 +240,48 @@ public struct PageLoadError: Codable, Equatable {
                     kind: .invalidURL,
                     title: "网址无效",
                     message: "无法识别该网址格式，请检查地址拼写后重试。",
+                    diagnosticCode: diagnostic
+                )
+            case NSURLErrorFileDoesNotExist:
+                return PageLoadError(
+                    kind: .fileError,
+                    title: "找不到文件",
+                    message: "找不到目标本地文件或扩展资源，可能已被移动或删除。",
+                    diagnosticCode: diagnostic
+                )
+            case NSURLErrorFileIsDirectory:
+                return PageLoadError(
+                    kind: .fileError,
+                    title: "无法打开文件夹",
+                    message: "目标地址指向一个文件夹，无法直接作为网页打开。",
+                    diagnosticCode: diagnostic
+                )
+            case NSURLErrorNoPermissionsToReadFile:
+                return PageLoadError(
+                    kind: .fileError,
+                    title: "没有访问权限",
+                    message: "没有权限读取该本地文件，请检查文件访问权限。",
+                    diagnosticCode: diagnostic
+                )
+            case NSURLErrorUserCancelledAuthentication:
+                return PageLoadError(
+                    kind: .authRequired,
+                    title: "已取消身份验证",
+                    message: "你已取消该网站的身份验证，重新加载后可再次输入凭据。",
+                    diagnosticCode: diagnostic
+                )
+            case NSURLErrorUserAuthenticationRequired:
+                return PageLoadError(
+                    kind: .authRequired,
+                    title: "需要身份验证",
+                    message: "访问此页面需要有效的身份验证凭据，重新加载并登录。",
+                    diagnosticCode: diagnostic
+                )
+            case NSURLErrorRedirectToNonExistentLocation:
+                return PageLoadError(
+                    kind: .redirectLoop,
+                    title: "重定向目标无效",
+                    message: "服务器返回了无效的重定向地址，无法继续加载。",
                     diagnosticCode: diagnostic
                 )
             case NSURLErrorHTTPTooManyRedirects:
@@ -192,13 +301,32 @@ public struct PageLoadError: Codable, Equatable {
             default:
                 break
             }
-        } else if nsError.domain == webKitErrorDomain && nsError.code == 101 {
-            return PageLoadError(
-                kind: .invalidURL,
-                title: "网址无效",
-                message: "无法显示该网址，请检查地址是否受支持。",
-                diagnosticCode: diagnostic
-            )
+        } else if nsError.domain == webKitErrorDomain {
+            switch nsError.code {
+            case 101:
+                return PageLoadError(
+                    kind: .invalidURL,
+                    title: "网址无效",
+                    message: "无法显示该网址，请检查地址是否受支持。",
+                    diagnosticCode: diagnostic
+                )
+            case 103:
+                return PageLoadError(
+                    kind: .unsupportedContent,
+                    title: "无法直接显示此内容",
+                    message: "当前内容类型无法在网页中直接预览，可尝试下载后查看。",
+                    diagnosticCode: diagnostic
+                )
+            case 104:
+                return PageLoadError(
+                    kind: .blocked,
+                    title: "页面加载已被阻止",
+                    message: "此页面已被内容拦截器或安全策略阻止加载。",
+                    diagnosticCode: diagnostic
+                )
+            default:
+                break
+            }
         }
 
         // 4. Whole-machine offline override for network-dependent errors.

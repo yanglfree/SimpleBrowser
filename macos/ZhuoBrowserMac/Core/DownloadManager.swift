@@ -532,7 +532,7 @@ public final class DownloadManager: NSObject, ObservableObject, WKDownloadDelega
                             return
                         }
                         self.items[idx].state = .failed
-                        self.items[idx].errorMessage = error.localizedDescription
+                        self.items[idx].errorMessage = PageLoadError.conciseMessage(for: error)
                         self.saveItems()
                     }
                 }
@@ -574,7 +574,7 @@ public final class DownloadManager: NSObject, ObservableObject, WKDownloadDelega
                         self.items[idx].state = .cancelled
                     } else {
                         self.items[idx].state = .failed
-                        self.items[idx].errorMessage = error.localizedDescription
+                        self.items[idx].errorMessage = PageLoadError.conciseMessage(for: error)
                     }
                 }
                 self.saveItems()
@@ -766,7 +766,7 @@ public final class DownloadManager: NSObject, ObservableObject, WKDownloadDelega
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         if let error {
             items[idx].state = .failed
-            items[idx].errorMessage = error.localizedDescription
+            items[idx].errorMessage = PageLoadError.conciseMessage(for: error)
         } else {
             items[idx].filename = destinationURL.lastPathComponent
             items[idx].destinationPath = destinationURL.path
@@ -789,7 +789,7 @@ public final class DownloadManager: NSObject, ObservableObject, WKDownloadDelega
                     items[idx].state = .cancelled
                 } else {
                     items[idx].state = .failed
-                    items[idx].errorMessage = error.localizedDescription
+                    items[idx].errorMessage = PageLoadError.conciseMessage(for: error)
                 }
                 saveItems()
             }

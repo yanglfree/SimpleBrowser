@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import WebKit
 
 /// Dedicated auxiliary window controller hosting a single popup or third-party OAuth login page.
@@ -12,6 +13,10 @@ public final class WebPopupWindowController: NSWindowController, NSWindowDelegat
 
     public let webView: WKWebView
     private let progressBar: NSProgressIndicator
+    public private(set) var lastTargetURL: URL?
+    public private(set) var currentLoadError: PageLoadError?
+    public var networkAvailabilityProvider: (() -> Bool?)?
+    private var errorOverlayHostingView: NSHostingView<PopupLoadErrorView>?
 
     private var titleObservation: NSKeyValueObservation?
     private var progressObservation: NSKeyValueObservation?
@@ -121,6 +126,8 @@ public final class WebPopupWindowController: NSWindowController, NSWindowDelegat
         guard !isTornDown else { return }
         isTornDown = true
 
+        clearLoadError()
+
         if let window = self.window, let parent = window.parent {
             parent.removeChildWindow(window)
         }
@@ -219,8 +226,32 @@ public final class WebPopupWindowController: NSWindowController, NSWindowDelegat
 
     // MARK: - WKNavigationDelegate
 
+    public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        clearLoadError()
+    }
+
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        clearLoadError()
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        clearLoadError()
+        if let url = webView.url, !URLPolicy.isBlankURL(url.absoluteString) {
+            lastTargetURL = url
+        }
         updateTitle()
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleNavigationFailure(error)
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleNavigationFailure(error)
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        handleWebContentProcessTermination()
     }
 
     public func webView(
@@ -232,7 +263,161 @@ public final class WebPopupWindowController: NSWindowController, NSWindowDelegat
             decisionHandler(.download)
             return
         }
+        if navigationAction.targetFrame?.isMainFrame == true,
+           let url = navigationAction.request.url,
+           !URLPolicy.isBlankURL(url.absoluteString) {
+            lastTargetURL = url
+        }
         decisionHandler(.allow)
+    }
+
+    // MARK: - Error Presentation
+
+    public func setInitialTargetURL(_ url: URL?) {
+        if let url, !URLPolicy.isBlankURL(url.absoluteString) {
+            lastTargetURL = url
+        }
+    }
+
+    public func handleNavigationFailure(_ error: Error) {
+        if PageLoadError.isIgnorableNavigationError(error) {
+            return
+        }
+        let failingURL = TabController.extractFailingURL(from: error)
+        if let failingURL {
+            lastTargetURL = failingURL
+        }
+        let networkAvailable = networkAvailabilityProvider?() ?? NetworkReachabilityMonitor.shared.isNetworkAvailable
+        guard let loadError = PageLoadError.from(
+            error,
+            failingURL: failingURL ?? lastTargetURL,
+            isNetworkAvailable: networkAvailable
+        ) else {
+            return
+        }
+        showLoadError(loadError)
+    }
+
+    public func handleWebContentProcessTermination() {
+        if let liveURL = webView.url, !URLPolicy.isBlankURL(liveURL.absoluteString) {
+            lastTargetURL = liveURL
+        }
+        showLoadError(.webContentProcessTerminated())
+    }
+
+    public func retryLoad() {
+        clearLoadError()
+        if let target = lastTargetURL {
+            webView.load(URLRequest(url: target))
+        } else {
+            webView.reload()
+        }
+    }
+
+    private func showLoadError(_ error: PageLoadError) {
+        currentLoadError = error
+        progressBar.isHidden = true
+
+        guard let contentView = window?.contentView else { return }
+        let urlText = lastTargetURL?.absoluteString ?? webView.url?.absoluteString ?? ""
+        let overlayView = PopupLoadErrorView(
+            urlString: URLPolicy.isBlankURL(urlText) ? "" : urlText,
+            error: error,
+            onRetry: { [weak self] in
+                self?.retryLoad()
+            },
+            onClose: { [weak self] in
+                self?.window?.close()
+            }
+        )
+
+        if let hosting = errorOverlayHostingView {
+            hosting.rootView = overlayView
+            hosting.isHidden = false
+            return
+        }
+
+        let hosting = NSHostingView(rootView: overlayView)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: contentView.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+        ])
+        errorOverlayHostingView = hosting
+    }
+
+    private func clearLoadError() {
+        currentLoadError = nil
+        errorOverlayHostingView?.removeFromSuperview()
+        errorOverlayHostingView = nil
+    }
+}
+
+private struct PopupLoadErrorView: View {
+    let urlString: String
+    let error: PageLoadError
+    let onRetry: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color(nsColor: .windowBackgroundColor)
+
+            VStack(spacing: 14) {
+                Image(systemName: error.kind.symbolName)
+                    .font(.system(size: 36))
+                    .foregroundColor(error.kind.isSecurityWarning ? .orange : .secondary)
+
+                Text(error.title)
+                    .font(.system(size: 18, weight: .bold))
+                    .multilineTextAlignment(.center)
+
+                Text(error.message)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 360)
+
+                if !urlString.isEmpty {
+                    Text(urlString)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.secondary.opacity(0.85))
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.secondary.opacity(0.08))
+                        .cornerRadius(6)
+                        .frame(maxWidth: 380)
+                }
+
+                if let diagnosticCode = error.diagnosticCode, !diagnosticCode.isEmpty {
+                    Text(diagnosticCode)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary.opacity(0.65))
+                        .textSelection(.enabled)
+                }
+
+                HStack(spacing: 10) {
+                    Button("关闭窗口") {
+                        onClose()
+                    }
+                    .controlSize(.large)
+
+                    Button("重新加载") {
+                        onRetry()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                }
+                .padding(.top, 4)
+            }
+            .padding(24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -298,6 +483,7 @@ public final class WebPopupWindowManager: NSObject {
 
         let webView = WKWebView(frame: contentRect, configuration: configuration)
         let controller = WebPopupWindowController(window: window, webView: webView)
+        controller.setInitialTargetURL(initialURL)
         activeControllers.append(controller)
 
         // WebKit loads the navigationAction into the returned WKWebView automatically
@@ -342,6 +528,7 @@ public final class WebPopupWindowManager: NSObject {
 
         let webView = WKWebView(frame: contentRect, configuration: config)
         let controller = WebPopupWindowController(window: window, webView: webView)
+        controller.setInitialTargetURL(url)
         activeControllers.append(controller)
 
         webView.load(URLRequest(url: url))

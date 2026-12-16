@@ -73,7 +73,10 @@ public struct MainWindowView: View {
                         urlString: tab.url,
                         error: loadError,
                         onRetry: { session.reloadActiveTab() },
-                        onGoHome: { session.goHomeActiveTab() }
+                        onGoHome: { session.goHomeActiveTab() },
+                        onOpenHTTPFallback: { fallbackURL in
+                            session.openActiveTabWithHTTPFallback(fallbackURL)
+                        }
                     )
                 }
 
@@ -189,6 +192,7 @@ private struct LoadErrorOverlayView: View {
     let error: PageLoadError
     let onRetry: () -> Void
     let onGoHome: () -> Void
+    let onOpenHTTPFallback: (String) -> Void
 
     var body: some View {
         ZStack {
@@ -241,6 +245,14 @@ private struct LoadErrorOverlayView: View {
                     .controlSize(.large)
                 }
                 .padding(.top, 4)
+
+                if let httpFallbackURL = error.httpFallbackURL, !httpFallbackURL.isEmpty {
+                    Button("以 HTTP 继续访问") {
+                        onOpenHTTPFallback(httpFallbackURL)
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12))
+                }
             }
             .padding(32)
         }

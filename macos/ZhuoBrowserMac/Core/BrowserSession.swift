@@ -624,6 +624,21 @@ public final class BrowserSession: ObservableObject {
         navigate(to: "zhuo://home")
     }
 
+    public func openActiveTabWithHTTPFallback(_ urlString: String) {
+        guard let url = URL(string: urlString),
+              url.scheme?.lowercased() == "http",
+              let activeID = activeTabID else {
+            return
+        }
+        stateStore.removeSnapshot(for: activeID)
+        updateTab(activeID) { tab in
+            tab.url = urlString
+            tab.loadError = nil
+        }
+        omniboxText = URLPolicy.displayAddress(for: urlString)
+        activeController?.loadWithHTTPFallback(url: url)
+    }
+
     public func zoomInActiveTab() {
         activeController?.zoomIn()
     }

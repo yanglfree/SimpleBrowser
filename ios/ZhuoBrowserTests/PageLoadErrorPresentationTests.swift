@@ -21,10 +21,49 @@ final class PageLoadErrorPresentationTests: XCTestCase {
 
     func testOnlyCertificateErrorOffersSecurityDetails() {
         XCTAssertEqual(PageLoadErrorPresentation(kind: .certificate)?.showsSecurityDetails, true)
+        XCTAssertEqual(PageLoadErrorPresentation(kind: .secureConnection)?.showsSecurityDetails, false)
         XCTAssertEqual(PageLoadErrorPresentation(kind: .offline)?.showsSecurityDetails, false)
         XCTAssertEqual(PageLoadErrorPresentation(kind: .timeout)?.showsSecurityDetails, false)
         XCTAssertEqual(PageLoadErrorPresentation(kind: .dns)?.showsSecurityDetails, false)
         XCTAssertEqual(PageLoadErrorPresentation(kind: .unknown)?.showsSecurityDetails, false)
+    }
+
+    func testSecureConnectionFailedDoesNotMisleadAsCertificateError() {
+        let presentation = PageLoadErrorPresentation(kind: .secureConnection)
+        XCTAssertEqual(presentation?.title, "无法建立安全连接")
+        XCTAssertEqual(presentation?.symbolName, "wifi.exclamationmark")
+        XCTAssertEqual(presentation?.showsSecurityDetails, false)
+
+        let bare = NSError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed)
+        XCTAssertEqual(PageLoadErrorKind.classify(bare), .secureConnection)
+
+        let transportReset = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorSecureConnectionFailed,
+            userInfo: ["_kCFStreamErrorDomainKey": 3, "_kCFStreamErrorCodeKey": -9806]
+        )
+        XCTAssertEqual(PageLoadErrorKind.classify(transportReset), .offline)
+
+        let posixTimeout = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorSecureConnectionFailed,
+            userInfo: ["_kCFStreamErrorDomainKey": 1, "_kCFStreamErrorCodeKey": 60]
+        )
+        XCTAssertEqual(PageLoadErrorKind.classify(posixTimeout), .timeout)
+
+        let sslExpired = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorSecureConnectionFailed,
+            userInfo: ["_kCFStreamErrorDomainKey": 3, "_kCFStreamErrorCodeKey": -9814]
+        )
+        XCTAssertEqual(PageLoadErrorKind.classify(sslExpired), .certificate)
+
+        let peerTrust = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorSecureConnectionFailed,
+            userInfo: [NSURLErrorFailingURLPeerTrustErrorKey: "mock-trust"]
+        )
+        XCTAssertEqual(PageLoadErrorKind.classify(peerTrust), .certificate)
     }
 
     func testCertificateCopyDoesNotOfferBypass() {

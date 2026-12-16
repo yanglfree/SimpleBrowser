@@ -367,7 +367,7 @@ public final class AccountManager: ObservableObject {
             }
             errorMessage = json["error"] as? String ?? "验证码发送失败 (HTTP \(http.statusCode))"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadError.conciseMessage(for: error)
         }
         return false
     }
@@ -431,7 +431,7 @@ public final class AccountManager: ObservableObject {
                 let ticket = try await oauthCoordinator.performWebOAuth(provider: "apple", baseURL: Self.serverBaseURL)
                 return await performAuthPost(path: "/api/auth/oauth/exchange", body: ["ticket": ticket])
             } catch let fallbackError {
-                errorMessage = fallbackError.localizedDescription
+                errorMessage = PageLoadError.conciseMessage(for: fallbackError)
                 return false
             }
         }
@@ -447,7 +447,7 @@ public final class AccountManager: ObservableObject {
             let ticket = try await oauthCoordinator.performWebOAuth(provider: "google", baseURL: Self.serverBaseURL)
             return await performAuthPost(path: "/api/auth/oauth/exchange", body: ["ticket": ticket])
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadError.conciseMessage(for: error)
             return false
         }
     }
@@ -481,7 +481,7 @@ public final class AccountManager: ObservableObject {
             }
             errorMessage = json["error"] as? String ?? "认证失败，请稍后重试"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadError.conciseMessage(for: error)
         }
         return false
     }
@@ -505,7 +505,7 @@ public final class AccountManager: ObservableObject {
             }
             errorMessage = json["error"] as? String ?? "解绑失败"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadError.conciseMessage(for: error)
         }
         return false
     }
@@ -588,7 +588,7 @@ public final class AccountManager: ObservableObject {
             errorMessage = json["error"] as? String ?? "账号注销失败 (HTTP \(httpResponse.statusCode))"
             return false
         } catch {
-            errorMessage = "账号注销失败：\(error.localizedDescription)"
+            errorMessage = "账号注销失败：\(PageLoadError.conciseMessage(for: error))"
             return false
         }
     }
@@ -657,7 +657,7 @@ public final class AccountManager: ObservableObject {
                 errorMessage = json["error"] as? String ?? "头像上传失败 (HTTP \(httpResponse.statusCode))"
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = PageLoadError.conciseMessage(for: error)
         }
         return false
     }
@@ -906,7 +906,7 @@ public final class AccountManager: ObservableObject {
 
             self.remoteDeviceTabs = Self.parseRemoteDevices(json["remoteDevices"])
         } catch {
-            syncErrorMessage = "同步拉取失败：\(error.localizedDescription)"
+            syncErrorMessage = "同步拉取失败：\(PageLoadError.conciseMessage(for: error))"
             return
         }
 
@@ -1071,7 +1071,7 @@ public final class AccountManager: ObservableObject {
 
                 break
             } catch {
-                syncErrorMessage = "同步推送失败：\(error.localizedDescription)"
+                syncErrorMessage = "同步推送失败：\(PageLoadError.conciseMessage(for: error))"
                 return
             }
         }

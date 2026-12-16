@@ -83,6 +83,16 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var shouldRestoreScrollAfterLoad: Bool = false
     private var lastKnownScrollPositionY: Double = 0
     private var didAttemptRestoreFallback: Bool = false
+    private var lastAutoUpgradedFromHTTP: (upgradedURL: URL, originalHTTPURL: URL)?
+    private var sessionHTTPAllowedHosts: Set<String> = []
+
+    private func isHostAllowedHTTP(_ host: String?) -> Bool {
+        guard let host = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty else {
+            return false
+        }
+        return sessionHTTPAllowedHosts.contains(host)
+    }
 
     static let restoreWatchdogTimeout: TimeInterval = 1.2
     static let scrollProbeScript = "window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0"
@@ -386,8 +396,14 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let effectiveSettings = session?.settings ?? BrowserSettings.shared
         if effectiveSettings.alwaysUseSecureConnections,
            targetURL.scheme?.lowercased() == "http",
-           let upgraded = URL(string: URLPolicy.upgradeToHTTPSIfPublicHost(targetURL.absoluteString)) {
+           !isHostAllowedHTTP(targetURL.host),
+           let upgraded = URL(string: URLPolicy.upgradeToHTTPSIfPublicHost(targetURL.absoluteString)),
+           upgraded != targetURL {
+            lastAutoUpgradedFromHTTP = (upgradedURL: upgraded, originalHTTPURL: targetURL)
             targetURL = upgraded
+        } else if targetURL.host?.lowercased() != lastAutoUpgradedFromHTTP?.upgradedURL.host?.lowercased()
+                    || targetURL.scheme?.lowercased() != "https" {
+            lastAutoUpgradedFromHTTP = nil
         }
         refreshContentProtectionIfNeeded(for: targetURL)
         if !URLPolicy.isBlankURL(targetURL.absoluteString) {
@@ -402,6 +418,16 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         let request = URLRequest(url: targetURL)
         webView.load(request)
+    }
+
+    /// Reloads a URL that previously failed auto-HTTPS upgrade using plain HTTP for this tab session.
+    public func loadWithHTTPFallback(url: URL) {
+        if let host = url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !host.isEmpty {
+            sessionHTTPAllowedHosts.insert(host)
+        }
+        lastAutoUpgradedFromHTTP = nil
+        load(url: url)
     }
 
     public func reload() {
@@ -420,7 +446,8 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if !effectiveURLString.isEmpty,
            !URLPolicy.isHomeURL(effectiveURLString),
            !URLPolicy.isBlankURL(effectiveURLString) {
-            let upgraded = URLPolicy.upgradeToHTTPSIfPublicHost(effectiveURLString)
+            let allowHTTP = isHostAllowedHTTP(URLPolicy.rawHost(effectiveURLString))
+            let upgraded = allowHTTP ? effectiveURLString : URLPolicy.upgradeToHTTPSIfPublicHost(effectiveURLString)
             if upgraded != effectiveURLString || URLPolicy.isBlankURL(session?.tab(for: tabID)?.url ?? "") {
                 session?.updateTab(tabID) { $0.url = upgraded }
             }
@@ -447,7 +474,8 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let currentURLString = (!liveURLString.isEmpty && !URLPolicy.isBlankURL(liveURLString))
             ? liveURLString
             : fallbackTabURLString
-        let upgradedString = URLPolicy.upgradeToHTTPSIfPublicHost(currentURLString)
+        let allowHTTP = isHostAllowedHTTP(URLPolicy.rawHost(currentURLString))
+        let upgradedString = allowHTTP ? currentURLString : URLPolicy.upgradeToHTTPSIfPublicHost(currentURLString)
         let didUpgradeScheme = upgradedString != currentURLString
         if didUpgradeScheme || URLPolicy.isBlankURL(session?.tab(for: tabID)?.url ?? "") {
             session?.updateTab(tabID) { $0.url = upgradedString }
@@ -848,12 +876,14 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hasCommittedNavigation = true
+        lastAutoUpgradedFromHTTP = nil
         session?.updateTab(tabID) { tab in
             tab.loadError = nil
         }
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        lastAutoUpgradedFromHTTP = nil
         restoreWatchdog?.cancel()
         restoreWatchdog = nil
         let wasRestoring = isRestoringFromSnapshot
@@ -1006,13 +1036,21 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         let willFallbackFromRestore = wasRestoring && !didAttemptRestoreFallback && restoreFallbackURL != nil
         let networkAvailable = networkAvailabilityProvider?() ?? NetworkReachabilityMonitor.shared.isNetworkAvailable
-        let loadError = willFallbackFromRestore
+        var loadError = willFallbackFromRestore
             ? nil
             : Self.pageLoadError(
                 for: error,
                 failingURL: failingURL ?? lastTargetURL,
                 isNetworkAvailable: networkAvailable
             )
+
+        if let upgrade = lastAutoUpgradedFromHTTP,
+           let currentError = loadError,
+           let failedHost = (failingURL ?? lastTargetURL)?.host?.lowercased(),
+           failedHost == upgrade.upgradedURL.host?.lowercased(),
+           currentError.kind == .secureConnection || currentError.kind == .networkConnection || currentError.kind == .timeout {
+            loadError = currentError.withHTTPUpgradeFallback(upgrade.originalHTTPURL.absoluteString)
+        }
 
         let preservedURLString = lastTargetURL?.absoluteString
         session?.updateTab(tabID) { tab in
@@ -1033,6 +1071,33 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             didAttemptRestoreFallback = true
             restoreFallbackURL = nil
             load(url: fallback)
+        }
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        handleWebContentProcessTermination()
+    }
+
+    public func handleWebContentProcessTermination() {
+        restoreWatchdog?.cancel()
+        restoreWatchdog = nil
+        isRestoringFromSnapshot = false
+        lastNavigationFailed = true
+
+        if let liveURL = webView?.url, !URLPolicy.isBlankURL(liveURL.absoluteString) {
+            lastTargetURL = liveURL
+        }
+
+        let preservedURLString = lastTargetURL?.absoluteString
+        session?.updateTab(tabID) { tab in
+            tab.isLoading = false
+            tab.loadError = .webContentProcessTerminated()
+            if let preserved = preservedURLString,
+               !preserved.isEmpty,
+               !URLPolicy.isBlankURL(preserved),
+               (tab.url.isEmpty || URLPolicy.isBlankURL(tab.url)) {
+                tab.url = preserved
+            }
         }
     }
 
@@ -1095,9 +1160,11 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                url.scheme?.lowercased() == "http",
                let host = url.host,
                !URLPolicy.isLocalOrIPHost(host),
+               !isHostAllowedHTTP(host),
                let upgraded = URL(string: URLPolicy.upgradeToHTTPSIfPublicHost(url.absoluteString)),
                upgraded != url {
                 decisionHandler(.cancel)
+                lastAutoUpgradedFromHTTP = (upgradedURL: upgraded, originalHTTPURL: url)
                 load(url: upgraded)
                 return
             }

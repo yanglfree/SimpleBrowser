@@ -25,6 +25,11 @@ struct PageLoadErrorPresentation: Equatable {
             message = "请检查网址是否正确，或确认网络已连接"
             symbolName = "icloud.slash"
             showsSecurityDetails = false
+        case .secureConnection:
+            title = "无法建立安全连接"
+            message = "可能是当前网络异常、代理或 VPN 问题，请检查网络后重试"
+            symbolName = "wifi.exclamationmark"
+            showsSecurityDetails = false
         case .certificate:
             title = "连接证书异常"
             message = "为保护你的隐私，浏览器不会自动绕过证书错误。"
