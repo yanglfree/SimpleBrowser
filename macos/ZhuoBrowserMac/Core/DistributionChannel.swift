@@ -55,7 +55,7 @@ public enum DistributionChannel: String, CaseIterable, Sendable {
     public var channelSummary: String {
         switch self {
         case .appStore:
-            return "已内置 5 大精选扩展工具并采用系统沙盒机制；如需导入外部 .crx 扩展或启用开发者模式，请前往官网获取公证独立分发版 (DMG)。"
+            return "已内置 \(BuiltInExtensions.allTemplates.count) 大精选扩展工具并采用系统沙盒机制；如需导入外部 .crx 扩展或启用开发者模式，请前往官网获取公证独立分发版 (DMG)。"
         case .directDMG:
             return "Developer ID 签名并经 Apple 公证，完整开放外部 .crx / .zip / .user.js 扩展安装与开发者调试模式。"
         }

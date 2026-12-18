@@ -666,7 +666,7 @@ public struct SettingsView: View {
                     .toggleStyle(.checkbox)
                     .font(.system(size: 13))
             } else {
-                Text("当前为 Mac App Store 官方版，已内置 5 大精选扩展工具；如需导入外部 .crx 扩展或启用开发者模式，请前往官网获取公证独立分发版 (DMG)。")
+                Text("当前为 Mac App Store 官方版，已内置 \(BuiltInExtensions.allTemplates.count) 大精选扩展工具；如需导入外部 .crx 扩展或启用开发者模式，请前往官网获取公证独立分发版 (DMG)。")
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

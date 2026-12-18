@@ -483,4 +483,380 @@ final class ExtensionSystemTests: XCTestCase {
         }
         wait(for: [pageWorldExp], timeout: 2.0)
     }
+
+    // MARK: - 7. Built-In AdBlock Plugin, MV3 DNR Compilation, Per-Tab Badges & E2E Blocking
+
+    func testAdBlockBuiltInExtensionRegistrationAndManifest() throws {
+        let manager = ExtensionManager(rootDirectory: tempDir, persistsToDisk: true)
+        XCTAssertGreaterThanOrEqual(manager.extensions.count, 6)
+
+        let adBlock = try XCTUnwrap(manager.extensionItem(forID: BuiltInExtensions.adBlockID))
+        XCTAssertTrue(adBlock.isEnabled)
+        XCTAssertTrue(adBlock.isPinnedToToolbar)
+        XCTAssertTrue(adBlock.allowInPrivateBrowsing)
+        XCTAssertEqual(adBlock.manifest.manifestVersion, 3)
+        XCTAssertTrue(adBlock.manifest.permissions.contains("declarativeNetRequest"))
+        XCTAssertEqual(adBlock.manifest.optionsPage, "options.html")
+        XCTAssertEqual(adBlock.manifest.dnrRuleResources.map(\.id), ["adblock_ads", "adblock_trackers"])
+
+        let extDir = URL(fileURLWithPath: adBlock.directoryPath, isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extDir.appendingPathComponent("rules_ads.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extDir.appendingPathComponent("rules_trackers.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extDir.appendingPathComponent("content.js").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extDir.appendingPathComponent("popup.html").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extDir.appendingPathComponent("options.html").path))
+    }
+
+    func testExtensionDNRCompilerAndWebKitCompilation() throws {
+        let manager = ExtensionManager(rootDirectory: tempDir, persistsToDisk: true)
+        let adBlock = try XCTUnwrap(manager.extensionItem(forID: BuiltInExtensions.adBlockID))
+        let extDir = URL(fileURLWithPath: adBlock.directoryPath, isDirectory: true)
+
+        let staticRules = ExtensionDNRCompiler.loadStaticRules(
+            from: extDir,
+            resources: adBlock.manifest.dnrRuleResources,
+            enabledOverrides: [:]
+        )
+        XCTAssertGreaterThanOrEqual(staticRules.count, 50)
+
+        let dynamicRules: [ExtensionDNRRule] = [
+            ExtensionDNRRule(
+                id: 10001,
+                priority: 1,
+                action: ExtensionDNRAction(type: "block"),
+                condition: ExtensionDNRCondition(urlFilter: "||ads.example.com^")
+            ),
+            ExtensionDNRRule(
+                id: 10002,
+                priority: 2,
+                action: ExtensionDNRAction(type: "allow"),
+                condition: ExtensionDNRCondition(urlFilter: "||trusted.example.com^", excludedInitiatorDomains: ["untrusted.com"])
+            ),
+            ExtensionDNRRule(
+                id: 10003,
+                priority: 100,
+                action: ExtensionDNRAction(type: "allowAllRequests"),
+                condition: ExtensionDNRCondition(urlFilter: "*", initiatorDomains: ["Whitelisted.Example.com"])
+            )
+        ]
+
+        let compiled = try XCTUnwrap(
+            ExtensionDNRCompiler.compileToWebKitRulesJSON(
+                staticRules: staticRules,
+                dynamicRules: dynamicRules,
+                extraExcludedDomains: ["paused-site.org"]
+            )
+        )
+        XCTAssertGreaterThan(compiled.ruleCount, staticRules.count)
+
+        let parsedArray = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(compiled.json.utf8)) as? [[String: Any]]
+        )
+        // Verify strict ordering: all block rules appear before any ignore-previous-rules entries
+        var sawIgnoreRule = false
+        for item in parsedArray {
+            let action = item["action"] as? [String: Any]
+            let actionType = action?["type"] as? String
+            let trigger = item["trigger"] as? [String: Any]
+            XCTAssertFalse(trigger?["if-domain"] != nil && trigger?["unless-domain"] != nil)
+            if actionType == "ignore-previous-rules" {
+                sawIgnoreRule = true
+            } else if actionType == "block" {
+                XCTAssertFalse(sawIgnoreRule, "block rules must precede ignore-previous-rules")
+            }
+        }
+        XCTAssertTrue(sawIgnoreRule)
+
+        // Verify empty ruleset returns nil rather than "[]"
+        XCTAssertNil(ExtensionDNRCompiler.compileToWebKitRulesJSON(staticRules: [], dynamicRules: []))
+
+        // Compile the actual JSON into a real WKContentRuleListStore to guarantee WebKit accepts every rule
+        let storeDir = tempDir.appendingPathComponent("WebKitRuleStoreTest", isDirectory: true)
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        let store = try XCTUnwrap(WKContentRuleListStore(url: storeDir))
+
+        let compileExp = expectation(description: "WKContentRuleList compile")
+        var compiledList: WKContentRuleList?
+        var compileError: Error?
+        store.compileContentRuleList(
+            forIdentifier: "test-adblock-compiled-\(UUID().uuidString)",
+            encodedContentRuleList: compiled.json
+        ) { list, error in
+            compiledList = list
+            compileError = error
+            compileExp.fulfill()
+        }
+        wait(for: [compileExp], timeout: 5.0)
+        XCTAssertNil(compileError)
+        XCTAssertNotNil(compiledList)
+    }
+
+    func testAdBlockDNRBridgeAndPerTabBadges() throws {
+        let manager = ExtensionManager(rootDirectory: tempDir, persistsToDisk: true)
+        let stateStore = TabStateStore(isPersistenceEnabled: false)
+        let session = BrowserSession(
+            stateStore: stateStore,
+            extensionManager: manager,
+            restoresPreviousSession: false
+        )
+
+        let tab1 = session.createTab(url: "https://example.com/a", select: true)
+        let tab2 = session.createTab(url: "https://example.com/b", select: false)
+        let tab1Num = manager.numericTabID(for: tab1.id)
+        let tab2Num = manager.numericTabID(for: tab2.id)
+
+        // Per-tab badge text and color isolation
+        let badge1Exp = expectation(description: "badge tab1")
+        manager.processBridgeCall(
+            extensionID: BuiltInExtensions.adBlockID,
+            action: "action.setBadgeText",
+            payload: ["text": "7", "tabId": tab1Num],
+            sourceTabID: tab1.id
+        ) { _, _ in badge1Exp.fulfill() }
+
+        let color1Exp = expectation(description: "color tab1")
+        manager.processBridgeCall(
+            extensionID: BuiltInExtensions.adBlockID,
+            action: "action.setBadgeBackgroundColor",
+            payload: ["color": "#EF4444", "tabId": tab1Num],
+            sourceTabID: tab1.id
+        ) { _, _ in color1Exp.fulfill() }
+
+        let badge2Exp = expectation(description: "badge tab2")
+        manager.processBridgeCall(
+            extensionID: BuiltInExtensions.adBlockID,
+            action: "action.setBadgeText",
+            payload: ["text": "3", "tabId": tab2Num],
+            sourceTabID: tab2.id
+        ) { _, _ in badge2Exp.fulfill() }
+
+        wait(for: [badge1Exp, color1Exp, badge2Exp], timeout: 2.0)
+
+        let adBlock = try XCTUnwrap(manager.extensionItem(forID: BuiltInExtensions.adBlockID))
+        XCTAssertEqual(adBlock.actionState.badgeText(forTabID: tab1.id), "7")
+        XCTAssertEqual(adBlock.actionState.badgeText(forTabID: tab2.id), "3")
+        XCTAssertEqual(adBlock.actionState.badgeColorHex(forTabID: tab1.id), "#EF4444")
+
+        // DNR ruleset toggling via bridge
+        let disableRulesetExp = expectation(description: "disable ruleset")
+        manager.processBridgeCall(
+            extensionID: BuiltInExtensions.adBlockID,
+            action: "dnr.updateEnabledRulesets",
+            payload: ["disableRulesetIds": ["adblock_trackers"]],
+            sourceTabID: nil
+        ) { _, err in
+            XCTAssertNil(err)
+            disableRulesetExp.fulfill()
+        }
+        wait(for: [disableRulesetExp], timeout: 5.0)
+
+        let getRulesetsExp = expectation(description: "get enabled rulesets")
+        var activeRulesets: [String] = []
+        manager.processBridgeCall(
+            extensionID: BuiltInExtensions.adBlockID,
+            action: "dnr.getEnabledRulesets",
+            payload: [:],
+            sourceTabID: nil
+        ) { res, err in
+            XCTAssertNil(err)
+            activeRulesets = res as? [String] ?? []
+            getRulesetsExp.fulfill()
+        }
+        wait(for: [getRulesetsExp], timeout: 2.0)
+        XCTAssertEqual(activeRulesets, ["adblock_ads"])
+
+        // DNR dynamic rules update + query via bridge
+        let updateDynamicExp = expectation(description: "update dynamic rules")
+        manager.processBridgeCall(
+            extensionID: BuiltInExtensions.adBlockID,
+            action: "dnr.updateDynamicRules",
+            payload: [
+                "addRules": [
+                    [
+                        "id": 10001,
+                        "priority": 1,
+                        "action": ["type": "block"],
+                        "condition": ["urlFilter": "||custom-ad.example.com^"]
+                    ]
+                ]
+            ],
+            sourceTabID: nil
+        ) { _, err in
+            XCTAssertNil(err)
+            updateDynamicExp.fulfill()
+        }
+        wait(for: [updateDynamicExp], timeout: 5.0)
+
+        let getDynamicExp = expectation(description: "get dynamic rules")
+        var dynamicRules: [[String: Any]] = []
+        manager.processBridgeCall(
+            extensionID: BuiltInExtensions.adBlockID,
+            action: "dnr.getDynamicRules",
+            payload: [:],
+            sourceTabID: nil
+        ) { res, err in
+            XCTAssertNil(err)
+            dynamicRules = res as? [[String: Any]] ?? []
+            getDynamicExp.fulfill()
+        }
+        wait(for: [getDynamicExp], timeout: 2.0)
+        XCTAssertEqual(dynamicRules.count, 1)
+        XCTAssertEqual(dynamicRules.first?["id"] as? Int, 10001)
+        XCTAssertFalse(manager.contentRuleLists(forHost: "example.com", isPrivate: false).isEmpty)
+
+        // Host block suppresses rule list for that host only
+        manager.toggleBlockHost(id: BuiltInExtensions.adBlockID, host: "example.com")
+        XCTAssertTrue(manager.contentRuleLists(forHost: "example.com", isPrivate: false).isEmpty)
+        XCTAssertFalse(manager.contentRuleLists(forHost: "news.ycombinator.com", isPrivate: false).isEmpty)
+    }
+
+    func testAdBlockCosmeticBlockingWhitelistRestoreAndIsolationEndToEnd() throws {
+        let manager = ExtensionManager(rootDirectory: tempDir, persistsToDisk: false)
+        let stateStore = TabStateStore(isPersistenceEnabled: false)
+        let session = BrowserSession(
+            stateStore: stateStore,
+            extensionManager: manager,
+            restoresPreviousSession: false
+        )
+        let tab = session.createTab(url: "https://example.com/news", select: true)
+        let controller = try XCTUnwrap(session.controller(for: tab.id))
+        let webView = try XCTUnwrap(controller.webView)
+        let adBlock = try XCTUnwrap(manager.extensionItem(forID: BuiltInExtensions.adBlockID))
+
+        let html = """
+        <!DOCTYPE html>
+        <html>
+        <head><title>News Page</title></head>
+        <body>
+            <article id="main-article">Real editorial content stays visible</article>
+            <div class="ad-banner" id="top-ad">Sponsored Banner</div>
+            <ins class="adsbygoogle" data-ad-slot="12345">Ad Slot</ins>
+        </body>
+        </html>
+        """
+        webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/news")!)
+
+        let loadExp = expectation(description: "html loaded")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { loadExp.fulfill() }
+        wait(for: [loadExp], timeout: 2.0)
+
+        manager.evaluateExtensionScripts(adBlock, on: webView, tabID: tab.id, urlString: "https://example.com/news")
+
+        let scanExp = expectation(description: "adblock scan done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { scanExp.fulfill() }
+        wait(for: [scanExp], timeout: 2.0)
+
+        // Verify ads are hidden and main article remains visible
+        let domCheckExp = expectation(description: "dom check")
+        webView.evaluateJavaScript("""
+            JSON.stringify({
+                adHidden: getComputedStyle(document.getElementById('top-ad')).display === 'none',
+                slotHidden: getComputedStyle(document.querySelector('ins.adsbygoogle')).display === 'none',
+                articleVisible: getComputedStyle(document.getElementById('main-article')).display !== 'none'
+            })
+        """, in: nil, in: .page) { result in
+            if case .success(let value) = result,
+               let json = (value as? String)?.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: json) as? [String: Bool] {
+                XCTAssertEqual(dict["adHidden"], true)
+                XCTAssertEqual(dict["slotHidden"], true)
+                XCTAssertEqual(dict["articleVisible"], true)
+            } else {
+                XCTFail("Failed to inspect ad hiding in DOM: \(result)")
+            }
+            domCheckExp.fulfill()
+        }
+        wait(for: [domCheckExp], timeout: 2.0)
+
+        // Verify ADBLOCK_GET_STATUS reports blocked count
+        let statusExp = expectation(description: "adblock status")
+        var statusResp: [String: Any]?
+        manager.processBridgeCall(
+            extensionID: adBlock.id,
+            action: "tabs.sendMessage",
+            payload: [
+                "tabId": manager.numericTabID(for: tab.id),
+                "message": ["type": "ADBLOCK_GET_STATUS"]
+            ],
+            sourceTabID: nil
+        ) { res, err in
+            XCTAssertNil(err)
+            statusResp = res as? [String: Any]
+            statusExp.fulfill()
+        }
+        wait(for: [statusExp], timeout: 2.0)
+        XCTAssertEqual(statusResp?["active"] as? Bool, true)
+        XCTAssertGreaterThanOrEqual(statusResp?["pageBlockedCount"] as? Int ?? 0, 2)
+
+        // Whitelist example.com and verify hidden ad elements are restored
+        let whitelistExp = expectation(description: "adblock whitelist")
+        manager.processBridgeCall(
+            extensionID: adBlock.id,
+            action: "tabs.sendMessage",
+            payload: [
+                "tabId": manager.numericTabID(for: tab.id),
+                "message": [
+                    "type": "ADBLOCK_APPLY_CONFIG",
+                    "config": [
+                        "enabled": true,
+                        "blockAds": true,
+                        "blockTrackers": true,
+                        "blockAnnoyances": true,
+                        "whitelistedHosts": ["example.com"],
+                        "customRules": "",
+                        "totalBlocked": 2
+                    ]
+                ]
+            ],
+            sourceTabID: nil
+        ) { res, err in
+            XCTAssertNil(err)
+            let dict = res as? [String: Any]
+            XCTAssertEqual(dict?["active"] as? Bool, false)
+            XCTAssertEqual(dict?["whitelisted"] as? Bool, true)
+            whitelistExp.fulfill()
+        }
+        wait(for: [whitelistExp], timeout: 2.0)
+
+        let restoreCheckExp = expectation(description: "restore check")
+        webView.evaluateJavaScript("""
+            JSON.stringify({
+                adVisible: getComputedStyle(document.getElementById('top-ad')).display !== 'none',
+                slotVisible: getComputedStyle(document.querySelector('ins.adsbygoogle')).display !== 'none'
+            })
+        """, in: nil, in: .page) { result in
+            if case .success(let value) = result,
+               let json = (value as? String)?.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: json) as? [String: Bool] {
+                XCTAssertEqual(dict["adVisible"], true)
+                XCTAssertEqual(dict["slotVisible"], true)
+            } else {
+                XCTFail("Failed to inspect restored DOM: \(result)")
+            }
+            restoreCheckExp.fulfill()
+        }
+        wait(for: [restoreCheckExp], timeout: 2.0)
+
+        // Verify .page world remains completely isolated
+        let pageIsolationExp = expectation(description: "page isolation")
+        webView.evaluateJavaScript("""
+            JSON.stringify({
+                hasChrome: typeof window.chrome !== 'undefined',
+                hasBrowser: typeof window.browser !== 'undefined',
+                hasGMInfo: typeof window.GM_info !== 'undefined'
+            })
+        """, in: nil, in: .page) { result in
+            if case .success(let value) = result,
+               let json = (value as? String)?.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: json) as? [String: Bool] {
+                XCTAssertEqual(dict["hasChrome"], false)
+                XCTAssertEqual(dict["hasBrowser"], false)
+                XCTAssertEqual(dict["hasGMInfo"], false)
+            } else {
+                XCTFail("Failed to inspect page globals: \(result)")
+            }
+            pageIsolationExp.fulfill()
+        }
+        wait(for: [pageIsolationExp], timeout: 2.0)
+    }
 }

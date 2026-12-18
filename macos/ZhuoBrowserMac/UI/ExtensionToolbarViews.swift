@@ -316,7 +316,7 @@ public struct ExtensionPopupWebView: NSViewRepresentable {
     public let extensionManager: ExtensionManager
     public let activeTabID: String?
 
-    public final class Coordinator: NSObject, WKScriptMessageHandler {
+    public final class Coordinator: NSObject, WKScriptMessageHandler, WKUIDelegate {
         weak var extensionManager: ExtensionManager?
         weak var webView: WKWebView?
         var activeTabID: String?
@@ -332,6 +332,10 @@ public struct ExtensionPopupWebView: NSViewRepresentable {
             didReceive message: WKScriptMessage
         ) {
             extensionManager?.handleScriptMessage(message, sourceWebView: webView, tabID: activeTabID)
+        }
+
+        public func webViewDidClose(_ webView: WKWebView) {
+            extensionManager?.activePopupExtensionID = nil
         }
     }
 
@@ -350,6 +354,7 @@ public struct ExtensionPopupWebView: NSViewRepresentable {
         config.defaultWebpagePreferences = prefs
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.uiDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         if #available(macOS 13.3, *) {
             webView.isInspectable = true

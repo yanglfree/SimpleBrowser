@@ -119,6 +119,7 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var hasRegisteredPageExtensionBridge: Bool = false
     private var appliedSessionStorageGeneration: Int = -1
     private var isContentProtectionBypassedForAllowlist: Bool = false
+    private var lastAppliedProtectionHost: String = ""
     private var activeAutoFillFrame: WKFrameInfo?
     private var autoFillFocusGeneration: Int = 0
     private var isShowingSavePasswordPrompt: Bool = false
@@ -322,6 +323,7 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
         let isAllowlisted = activeSettings.isHostAllowlisted(resolvedHost)
         isContentProtectionBypassedForAllowlist = isAllowlisted
+        lastAppliedProtectionHost = resolvedHost
 
         if let targetConfig = configuration ?? webView?.configuration {
             SecurityRuntimeService.applySafeBrowsing(level: activeSettings.safeBrowsingLevel, to: targetConfig)
@@ -364,6 +366,9 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if activeSettings.adBlockEnabled && !isAllowlisted {
             ContentBlocker.shared.install(on: userContentController)
         }
+        for extRuleList in extManager.contentRuleLists(forHost: resolvedHost, isPrivate: isPrivateTab) {
+            userContentController.add(extRuleList)
+        }
     }
 
     private func refreshContentProtectionIfNeeded(for targetURL: URL?) {
@@ -371,7 +376,11 @@ public final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let activeSettings = session?.settings ?? BrowserSettings.shared
         let host = URLPolicy.rawHost(targetURL?.absoluteString ?? "")
         let shouldBypass = activeSettings.isHostAllowlisted(host)
-        if shouldBypass != isContentProtectionBypassedForAllowlist {
+        let extManager = session?.extensionManager ?? ExtensionManager.shared
+        let hasHostScopedExtensions = host != lastAppliedProtectionHost && extManager.enabledExtensions.contains {
+            !$0.blockedHosts.isEmpty || $0.hostAccessMode != .onAllSites
+        }
+        if shouldBypass != isContentProtectionBypassedForAllowlist || hasHostScopedExtensions {
             applyContentProtection(to: webView.configuration.userContentController, configuration: webView.configuration, host: host)
         }
     }

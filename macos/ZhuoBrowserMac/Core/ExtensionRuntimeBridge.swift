@@ -516,6 +516,21 @@ public enum ExtensionRuntimeBridge {
                         if (typeof callback === "function") callback(true);
                         return Promise.resolve(true);
                     }
+                },
+                declarativeNetRequest: {
+                    updateDynamicRules: function(options, callback) {
+                        return postNative("dnr.updateDynamicRules", options || {}, callback);
+                    },
+                    getDynamicRules: function(filterOrCb, maybeCb) {
+                        const cb = typeof filterOrCb === "function" ? filterOrCb : maybeCb;
+                        return postNative("dnr.getDynamicRules", {}, cb);
+                    },
+                    updateEnabledRulesets: function(options, callback) {
+                        return postNative("dnr.updateEnabledRulesets", options || {}, callback);
+                    },
+                    getEnabledRulesets: function(callback) {
+                        return postNative("dnr.getEnabledRulesets", {}, callback);
+                    }
                 }
             };
 

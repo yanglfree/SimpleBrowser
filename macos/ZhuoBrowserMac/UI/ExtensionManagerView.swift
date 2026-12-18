@@ -125,7 +125,7 @@ public struct ExtensionManagerView: View {
             HStack {
                 Text(DistributionChannel.current.allowsExternalExtensionPackages
                      ? "支持 Chrome Manifest V3 / V2 扩展目录、.crx / .zip 扩展包及 Tampermonkey .user.js 脚本"
-                     : "当前为 Mac App Store 官方版，已内置 5 大精选扩展工具；如需导入外部 .crx 扩展或启用开发者模式，请前往官网获取公证独立分发版 (DMG)。")
+                     : "当前为 Mac App Store 官方版，已内置 \(BuiltInExtensions.allTemplates.count) 大精选扩展工具；如需导入外部 .crx 扩展或启用开发者模式，请前往官网获取公证独立分发版 (DMG)。")
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
 
@@ -724,6 +724,36 @@ public struct ExtensionDetailSheet: View {
                                             .font(.system(size: 10.5, design: .monospaced))
                                             .foregroundColor(.secondary)
                                     }
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.secondary.opacity(0.07))
+                                .cornerRadius(6)
+                            }
+                        }
+
+                        Divider()
+                    }
+
+                    // 3.5. Declarative Net Request Rulesets
+                    if !liveItem.manifest.dnrRuleResources.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("原生声明式网络拦截规则集 (Declarative Net Request)")
+                                .font(.system(size: 12.5, weight: .bold))
+                            ForEach(liveItem.manifest.dnrRuleResources, id: \.id) { resource in
+                                HStack(spacing: 8) {
+                                    Image(systemName: resource.enabled ? "shield.checkered" : "shield.slash")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(resource.enabled ? .accentColor : .secondary)
+                                    Text(resource.id)
+                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    Text("(\(resource.path))")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Text(resource.enabled ? "默认启用" : "默认禁用")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(.secondary)
                                 }
                                 .padding(8)
                                 .frame(maxWidth: .infinity, alignment: .leading)

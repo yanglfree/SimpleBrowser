@@ -46,8 +46,24 @@ public final class ExtensionManager: ObservableObject {
     private var nextNumericTabID: Int = 101
     /// Cached `NSImage` icons keyed by `extensionID`.
     private var iconCache: [String: NSImage] = [:]
+    /// Per-extension MV3 declarativeNetRequest state (dynamic rules & ruleset overrides).
+    private var dnrStates: [String: ExtensionDNRState] = [:]
+    /// Compiled WebKit `WKContentRuleList` objects keyed by `extensionID`.
+    private var compiledContentRuleLists: [String: WKContentRuleList] = [:]
+    /// Content-addressed digests of the compiled WebKit JSON per `extensionID`.
+    private var compiledRuleDigests: [String: String] = [:]
+    private lazy var contentRuleListStore: WKContentRuleListStore? = {
+        let storeDir = rootDirectory.appendingPathComponent("ContentRuleListStore", isDirectory: true)
+        try? FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        return WKContentRuleListStore(url: storeDir) ?? WKContentRuleListStore.default()
+    }()
     /// Weak reference to the currently visible popup `WKWebView` so messages can be routed to it.
     public weak var activePopupWebView: WKWebView?
+
+    private struct ExtensionDNRState: Codable {
+        var dynamicRules: [ExtensionDNRRule]
+        var enabledRulesetOverrides: [String: Bool]
+    }
 
     private struct PersistedRegistry: Codable {
         var isDeveloperMode: Bool
@@ -132,6 +148,7 @@ public final class ExtensionManager: ObservableObject {
               let savedRegistry = try? JSONDecoder().decode(PersistedRegistry.self, from: data) else {
             self.extensions = builtIns
             persistRegistry()
+            recompileAllEnabledDNRRules()
             return
         }
 
@@ -175,6 +192,7 @@ public final class ExtensionManager: ObservableObject {
         }
 
         self.extensions = merged
+        recompileAllEnabledDNRRules()
     }
 
     public func persistRegistry() {
@@ -424,6 +442,7 @@ public final class ExtensionManager: ObservableObject {
             extensions.append(incoming)
         }
         persistRegistry()
+        recompileDNRRules(forExtensionID: incoming.id)
         syncAllOpenTabs(evaluateLiveScripts: true)
         scheduleCloudSync()
     }
@@ -467,8 +486,14 @@ public final class ExtensionManager: ObservableObject {
             if activePopupExtensionID == id {
                 activePopupExtensionID = nil
             }
+            extensions[idx].actionState.defaultBadgeText = ""
+            extensions[idx].actionState.tabBadgeText.removeAll()
+            compiledContentRuleLists.removeValue(forKey: id)
+            compiledRuleDigests.removeValue(forKey: id)
             contextMenuItems.removeAll { $0.extensionID == id }
             removeInjectedStylesFromAllTabs(extensionID: id)
+        } else {
+            recompileDNRRules(forExtensionID: id)
         }
         persistRegistry()
         syncAllOpenTabs(evaluateLiveScripts: enabled)
@@ -532,6 +557,7 @@ public final class ExtensionManager: ObservableObject {
         }
         extensions[idx].updatedAt = Date()
         persistRegistry()
+        recompileDNRRules(forExtensionID: id)
         syncAllOpenTabs(evaluateLiveScripts: true)
         scheduleCloudSync()
     }
@@ -550,6 +576,8 @@ public final class ExtensionManager: ObservableObject {
             extensions[idx].lastLoadError = nil
             extensions[idx].updatedAt = Date()
             persistRegistry()
+            compiledRuleDigests.removeValue(forKey: id)
+            recompileDNRRules(forExtensionID: id)
             syncAllOpenTabs(evaluateLiveScripts: true)
             scheduleCloudSync()
             showBanner("已重新加载「\(reloadedManifest.name)」")
@@ -573,7 +601,9 @@ public final class ExtensionManager: ObservableObject {
                 extensions[idx].updatedAt = Date()
             }
         }
+        compiledRuleDigests.removeAll()
         persistRegistry()
+        recompileAllEnabledDNRRules()
         syncAllOpenTabs(evaluateLiveScripts: true)
         showBanner("已重新加载全部 \(extensions.count) 个扩展程序")
     }
@@ -587,6 +617,8 @@ public final class ExtensionManager: ObservableObject {
         if inspectingExtensionID == id {
             inspectingExtensionID = nil
         }
+        compiledContentRuleLists.removeValue(forKey: id)
+        compiledRuleDigests.removeValue(forKey: id)
         contextMenuItems.removeAll { $0.extensionID == id }
         removeInjectedStylesFromAllTabs(extensionID: id)
         clearStorage(forExtensionID: id, area: "local")
@@ -597,12 +629,17 @@ public final class ExtensionManager: ObservableObject {
             extensions[idx].isEnabled = false
             extensions[idx].isPinnedToToolbar = false
             extensions[idx].actionState = ExtensionActionState()
+            dnrStates.removeValue(forKey: id)
+            try? FileManager.default.removeItem(at: dnrFileURL(extensionID: id))
             persistRegistry()
             syncAllOpenTabs(evaluateLiveScripts: false)
             showBanner("已禁用并重置内置扩展「\(ext.manifest.name)」")
             scheduleCloudSync()
             return
         }
+
+        dnrStates.removeValue(forKey: id)
+        try? FileManager.default.removeItem(at: dnrFileURL(extensionID: id))
 
         if ext.sourceKind == .packaged || ext.sourceKind == .userScript {
             let dirURL = URL(fileURLWithPath: ext.directoryPath, isDirectory: true)
@@ -963,6 +1000,13 @@ public final class ExtensionManager: ObservableObject {
         let escaped = ExtensionRuntimeBridge.escapeJSString(extensionID)
         let cleanupJS = """
         document.querySelectorAll('[data-zhuo-extension="\(escaped)"]').forEach(function(el) { el.remove(); });
+        document.querySelectorAll('[data-zhuo-extension-hidden="\(escaped)"]').forEach(function(el) {
+            el.style.removeProperty('display');
+            el.removeAttribute('data-zhuo-extension-hidden');
+        });
+        if (window.__zhuoExtensionDispatchMessage) {
+            window.__zhuoExtensionDispatchMessage("\(escaped)", { type: "ZHUO_EXTENSION_DISABLED" }, { id: "\(escaped)" });
+        }
         """
         let targetSession = session ?? BrowserSession.shared
         for tab in targetSession.tabs {
@@ -975,6 +1019,177 @@ public final class ExtensionManager: ObservableObject {
                 )
             }
         }
+    }
+
+    // MARK: - Declarative Net Request (MV3 -> WKContentRuleList)
+
+    public func contentRuleLists(forHost host: String, isPrivate: Bool) -> [WKContentRuleList] {
+        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var lists: [WKContentRuleList] = []
+
+        for ext in enabledExtensions {
+            if isPrivate && !ext.allowInPrivateBrowsing {
+                continue
+            }
+            if !cleanHost.isEmpty {
+                let isBlocked = ext.blockedHosts.contains { blocked in
+                    let normalized = blocked.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                    return !normalized.isEmpty && (cleanHost == normalized || cleanHost.hasSuffix("." + normalized))
+                }
+                if isBlocked {
+                    continue
+                }
+                switch ext.hostAccessMode {
+                case .onAllSites:
+                    break
+                case .onSpecificSites:
+                    let allowed = ext.customAllowedHosts.contains { entry in
+                        let normalized = entry.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                        return !normalized.isEmpty && (cleanHost == normalized || cleanHost.hasSuffix("." + normalized))
+                    }
+                    if !allowed { continue }
+                case .onClick:
+                    continue
+                }
+            } else if ext.hostAccessMode != .onAllSites {
+                continue
+            }
+
+            if let compiled = compiledContentRuleLists[ext.id] {
+                lists.append(compiled)
+            }
+        }
+        return lists
+    }
+
+    public func recompileAllEnabledDNRRules() {
+        let targetIDs = enabledExtensions.compactMap { ext -> String? in
+            let state = loadDNRState(forExtensionID: ext.id)
+            if ext.manifest.dnrRuleResources.isEmpty && state.dynamicRules.isEmpty {
+                return nil
+            }
+            return ext.id
+        }
+        for id in targetIDs {
+            recompileDNRRules(forExtensionID: id)
+        }
+    }
+
+    public func recompileDNRRules(forExtensionID id: String, completion: ((Bool) -> Void)? = nil) {
+        let performCompile = { [weak self] in
+            guard let self else {
+                completion?(false)
+                return
+            }
+            guard let ext = self.extensionItem(forID: id), ext.isEnabled else {
+                self.compiledContentRuleLists.removeValue(forKey: id)
+                self.compiledRuleDigests.removeValue(forKey: id)
+                completion?(false)
+                return
+            }
+
+            let extDir = URL(fileURLWithPath: ext.directoryPath, isDirectory: true)
+            let state = self.loadDNRState(forExtensionID: id)
+            let staticRules = ExtensionDNRCompiler.loadStaticRules(
+                from: extDir,
+                resources: ext.manifest.dnrRuleResources,
+                enabledOverrides: state.enabledRulesetOverrides
+            )
+
+            guard let compiledPayload = ExtensionDNRCompiler.compileToWebKitRulesJSON(
+                staticRules: staticRules,
+                dynamicRules: state.dynamicRules,
+                extraExcludedDomains: ext.blockedHosts
+            ) else {
+                let hadExisting = self.compiledContentRuleLists.removeValue(forKey: id) != nil
+                self.compiledRuleDigests.removeValue(forKey: id)
+                if hadExisting {
+                    self.syncAllOpenTabs(evaluateLiveScripts: false)
+                }
+                completion?(false)
+                return
+            }
+
+            let digest = ExtensionDNRCompiler.digestHex(for: compiledPayload.json)
+            if self.compiledRuleDigests[id] == digest, self.compiledContentRuleLists[id] != nil {
+                completion?(true)
+                return
+            }
+
+            guard let store = self.contentRuleListStore else {
+                completion?(false)
+                return
+            }
+
+            let identifier = "zhuo-ext-dnr-\(id)-\(digest)"
+            store.lookUpContentRuleList(forIdentifier: identifier) { [weak self] existingList, _ in
+                if let existingList {
+                    self?.compiledContentRuleLists[id] = existingList
+                    self?.compiledRuleDigests[id] = digest
+                    self?.syncAllOpenTabs(evaluateLiveScripts: false)
+                    completion?(true)
+                    return
+                }
+
+                store.compileContentRuleList(
+                    forIdentifier: identifier,
+                    encodedContentRuleList: compiledPayload.json
+                ) { [weak self] compiledList, _ in
+                    guard let self else {
+                        completion?(false)
+                        return
+                    }
+                    if let compiledList {
+                        self.compiledContentRuleLists[id] = compiledList
+                        self.compiledRuleDigests[id] = digest
+                        self.syncAllOpenTabs(evaluateLiveScripts: false)
+                        completion?(true)
+                    } else {
+                        completion?(false)
+                    }
+                }
+            }
+        }
+
+        if Thread.isMainThread {
+            performCompile()
+        } else {
+            DispatchQueue.main.async(execute: performCompile)
+        }
+    }
+
+    private func dnrFileURL(extensionID: String) -> URL {
+        let safeID = extensionID.replacingOccurrences(of: "/", with: "_")
+        return storageDirectory.appendingPathComponent("\(safeID)_dnr.json")
+    }
+
+    private func loadDNRState(forExtensionID extensionID: String) -> ExtensionDNRState {
+        if let cached = dnrStates[extensionID] {
+            return cached
+        }
+        let fileURL = dnrFileURL(extensionID: extensionID)
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode(ExtensionDNRState.self, from: data) {
+            dnrStates[extensionID] = decoded
+            return decoded
+        }
+        return ExtensionDNRState(dynamicRules: [], enabledRulesetOverrides: [:])
+    }
+
+    private func saveDNRState(_ state: ExtensionDNRState, forExtensionID extensionID: String) {
+        dnrStates[extensionID] = state
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(state) else { return }
+        try? data.write(to: dnrFileURL(extensionID: extensionID), options: .atomic)
+    }
+
+    private func serializeDNRRules(_ rules: [ExtensionDNRRule]) -> [[String: Any]] {
+        guard let data = try? JSONEncoder().encode(rules),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return json
     }
 
     private func targetContentWorld(for webView: WKWebView) -> WKContentWorld {
@@ -1130,8 +1345,13 @@ public final class ExtensionManager: ObservableObject {
             } else {
                 colorStr = "#2563EB"
             }
+            let targetTabNum = payload["tabId"] as? Int
             if let idx = extensions.firstIndex(where: { $0.id == extensionID }) {
-                extensions[idx].actionState.defaultBadgeBackgroundColor = colorStr
+                if let targetTabNum, let tUUID = tabUUID(forNumericID: targetTabNum) {
+                    extensions[idx].actionState.tabBadgeBackgroundColor[tUUID] = colorStr
+                } else {
+                    extensions[idx].actionState.defaultBadgeBackgroundColor = colorStr
+                }
             }
             completion(NSNull(), nil)
 
@@ -1391,6 +1611,65 @@ public final class ExtensionManager: ObservableObject {
             let msg = (opts["message"] as? String) ?? ""
             showBanner("\(title)：\(msg)")
             completion(notifID, nil)
+
+        // 8. Declarative Net Request (`chrome.declarativeNetRequest.*`)
+        case "dnr.updateDynamicRules":
+            var state = loadDNRState(forExtensionID: extensionID)
+            let removeIDs: Set<Int> = {
+                if let ints = payload["removeRuleIds"] as? [Int] {
+                    return Set(ints)
+                }
+                if let nums = payload["removeRuleIds"] as? [NSNumber] {
+                    return Set(nums.map(\.intValue))
+                }
+                return []
+            }()
+            if !removeIDs.isEmpty {
+                state.dynamicRules.removeAll { removeIDs.contains($0.id) }
+            }
+            if let rawAddRules = payload["addRules"] as? [[String: Any]],
+               !rawAddRules.isEmpty,
+               JSONSerialization.isValidJSONObject(rawAddRules),
+               let data = try? JSONSerialization.data(withJSONObject: rawAddRules),
+               let parsedRules = try? JSONDecoder().decode([ExtensionDNRRule].self, from: data) {
+                let addedIDs = Set(parsedRules.map(\.id))
+                state.dynamicRules.removeAll { addedIDs.contains($0.id) }
+                state.dynamicRules.append(contentsOf: parsedRules)
+            }
+            saveDNRState(state, forExtensionID: extensionID)
+            recompileDNRRules(forExtensionID: extensionID) { _ in
+                completion(NSNull(), nil)
+            }
+
+        case "dnr.getDynamicRules":
+            let state = loadDNRState(forExtensionID: extensionID)
+            completion(serializeDNRRules(state.dynamicRules), nil)
+
+        case "dnr.updateEnabledRulesets":
+            var state = loadDNRState(forExtensionID: extensionID)
+            if let enableIDs = payload["enableRulesetIds"] as? [String] {
+                for id in enableIDs where !id.isEmpty {
+                    state.enabledRulesetOverrides[id] = true
+                }
+            }
+            if let disableIDs = payload["disableRulesetIds"] as? [String] {
+                for id in disableIDs where !id.isEmpty {
+                    state.enabledRulesetOverrides[id] = false
+                }
+            }
+            saveDNRState(state, forExtensionID: extensionID)
+            recompileDNRRules(forExtensionID: extensionID) { _ in
+                completion(NSNull(), nil)
+            }
+
+        case "dnr.getEnabledRulesets":
+            let state = loadDNRState(forExtensionID: extensionID)
+            let resources = extensionItem(forID: extensionID)?.manifest.dnrRuleResources ?? []
+            let enabledIDs = resources.compactMap { res -> String? in
+                let isEnabled = state.enabledRulesetOverrides[res.id] ?? res.enabled
+                return isEnabled ? res.id : nil
+            }
+            completion(enabledIDs, nil)
 
         default:
             completion(NSNull(), nil)
