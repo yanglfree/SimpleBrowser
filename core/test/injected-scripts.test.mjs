@@ -368,6 +368,81 @@ test('blank Huawei OAuth callbacks recover only when login state is missing or s
   );
 });
 
+test('content cleanup preserves legitimate modals while hiding annoyances', async () => {
+  const script = await contentCleanupScript(false);
+  const makeNode = ({ id = '', className = '', innerText = '', rect = { width: 1200, height: 800 }, matchesSelector = false, queryHits = [] }) => {
+    const attrs = new Map();
+    const styles = new Map();
+    return {
+      nodeType: 1,
+      id,
+      className,
+      innerText,
+      style: {
+        setProperty(k, v, p) { styles.set(k, p ? `${v} !${p}` : v); },
+        get(k) { return styles.get(k); }
+      },
+      hasAttribute(k) { return attrs.has(k); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getBoundingClientRect() { return rect; },
+      matches(sel) { return matchesSelector && queryHits.includes(sel); },
+      querySelector(sel) { return queryHits.includes(sel) ? {} : null; }
+    };
+  };
+
+  const interactiveSel = 'textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), select, [contenteditable="true"], [contenteditable=""], video, audio, canvas';
+  const dialogSel = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+
+  const momentModal = makeNode({
+    id: 'momentModalOverlay',
+    className: 'moment-modal-overlay',
+    innerText: '发布动态',
+    queryHits: [interactiveSel, dialogSel]
+  });
+  const lightbox = makeNode({
+    className: 'image-viewer-overlay',
+    innerText: '图片灯箱'
+  });
+  const loginModal = makeNode({
+    className: 'login-modal',
+    innerText: '登录即代表同意《隐私政策》',
+    queryHits: [interactiveSel, dialogSel]
+  });
+  const appNag = makeNode({
+    id: 'app-nag',
+    className: 'download-app-overlay',
+    innerText: '打开App立即下载',
+    rect: { width: 1200, height: 260 }
+  });
+  const cookieWall = makeNode({
+    id: 'cookie-wall',
+    className: 'cookie-notice',
+    innerText: 'We use cookies to improve your experience. Accept all cookies.',
+    rect: { width: 1200, height: 120 }
+  });
+
+  const nodes = [momentModal, lightbox, loginModal, appNag, cookieWall];
+  const document = {
+    body: { innerText: 'x'.repeat(2000) },
+    documentElement: {},
+    querySelectorAll() { return nodes; }
+  };
+  const window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    getComputedStyle() { return { display: 'block', position: 'fixed' }; }
+  };
+
+  const result = JSON.parse(Function('document', 'window', `return ${script.trim()}`)(document, window));
+  assert.equal(result.popups, 1);
+  assert.equal(result.cookieBanners, 1);
+  assert.equal(momentModal.hasAttribute('__mbCleaned'), false);
+  assert.equal(lightbox.hasAttribute('__mbCleaned'), false);
+  assert.equal(loginModal.hasAttribute('__mbCleaned'), false);
+  assert.equal(appNag.hasAttribute('__mbCleaned'), true);
+  assert.equal(cookieWall.hasAttribute('__mbCleaned'), true);
+});
+
 test('exported js snapshot matches AppConstants', async () => {
   await writeExportedScripts();
   const drift = await checkExportedScripts();

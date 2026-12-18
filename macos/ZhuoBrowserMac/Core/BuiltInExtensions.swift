@@ -240,8 +240,12 @@ public enum BuiltInExtensions {
                 "amplitude.com", "clarity.ms", "hm.baidu.com", "cnzz.com", "51.la", "umeng.com"
             ];
 
-            const COOKIE_TEXT_RE = /cookie|consent|gdpr|隐私政策|隐私声明/i;
-            const POPUP_CLASS_RE = /modal|popup|pop-up|overlay|interstitial|lightbox|mask-layer|open-?app|download-?app|下载app|打开app|立即下载/i;
+            const COOKIE_CLASS_RE = /cookie|consent|gdpr|ccpa|onetrust|cybot|didomi|quantcast|privacy[-_]?(?:banner|notice|bar|wall)/i;
+            const COOKIE_TEXT_RE = /\\bcookies?\\b|\\bgdpr\\b|cookie\\s*(?:policy|consent|settings|preferences|notice)|accept\\s+(?:all\\s+)?cookies|使用\\s*cookie|本网站使用.*cookie|(?:隐私政策|隐私声明).*(?:同意|接受|知晓|继续浏览)|(?:同意|接受).*(?:隐私政策|隐私声明)/i;
+            const AD_POPUP_CLASS_RE = /(?:^|[\\s_-])(?:ad|ads|advert|promo|sponsor)[_-]?(?:modal|popup|pop-up|overlay|interstitial|dialog|layer|mask)|(?:modal|popup|pop-up|overlay|interstitial)[_-]?(?:ad|ads|advert|promo|sponsor)(?:$|[\\s_-])|floating[_-]?ad|splash[_-]?ad|open-?app|download-?app|app-?download|guide-?app|下载app|打开app|立即下载/i;
+            const USER_INTERACTION_GRACE_MS = 1500;
+            const INTERACTIVE_CONTROL_SELECTOR = 'textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), select, [contenteditable="true"], [contenteditable=""], video, audio, canvas';
+            const DIALOG_ROLE_SELECTOR = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
 
             let config = {
                 enabled: true,
@@ -264,6 +268,31 @@ public enum BuiltInExtensions {
             let pickerHighlight = null;
             let pickerHud = null;
             let pickerHovered = null;
+            let lastUserInteractionAt = 0;
+
+            function markUserInteraction() {
+                lastUserInteractionAt = Date.now();
+            }
+
+            function containsInteractiveFormOrMedia(node) {
+                if (!node || node.nodeType !== 1) return false;
+                try {
+                    if (node.matches && node.matches(INTERACTIVE_CONTROL_SELECTOR)) return true;
+                    return Boolean(node.querySelector && node.querySelector(INTERACTIVE_CONTROL_SELECTOR));
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            function isSemanticModal(node) {
+                if (!node || node.nodeType !== 1) return false;
+                try {
+                    if (node.matches && node.matches(DIALOG_ROLE_SELECTOR)) return true;
+                    return Boolean(node.querySelector && node.querySelector(DIALOG_ROLE_SELECTOR));
+                } catch (e) {
+                    return false;
+                }
+            }
 
             function currentHost() {
                 return String(location.hostname || "").trim().toLowerCase();
@@ -475,7 +504,8 @@ public enum BuiltInExtensions {
                 }
 
                 // 2. Safe floating overlay / cookie wall heuristic (only when blockAnnoyances is on)
-                if (config.blockAnnoyances && document.body) {
+                const withinInteractionGrace = lastUserInteractionAt > 0 && (Date.now() - lastUserInteractionAt) < USER_INTERACTION_GRACE_MS;
+                if (config.blockAnnoyances && document.body && !withinInteractionGrace) {
                     const viewport = Math.max(1, window.innerWidth * window.innerHeight);
                     const docTextLen = Math.max(1, (document.body.innerText || "").length);
                     const overlays = document.querySelectorAll("div,section,aside,dialog");
@@ -489,14 +519,16 @@ public enum BuiltInExtensions {
                         if (st.position !== "fixed" && st.position !== "sticky") continue;
                         const text = node.innerText || "";
                         if (text.length > docTextLen * 0.25) continue;
+                        if (containsInteractiveFormOrMedia(node)) continue;
                         const rect = node.getBoundingClientRect();
                         const area = Math.max(0, rect.width) * Math.max(0, rect.height);
                         const tokens = (node.id || "") + " " + (typeof node.className === "string" ? node.className : "");
-                        if (COOKIE_TEXT_RE.test(text.slice(0, 350)) && area > viewport * 0.02) {
+                        const isExplicitCookieBanner = COOKIE_CLASS_RE.test(tokens);
+                        if ((isExplicitCookieBanner || (!isSemanticModal(node) && COOKIE_TEXT_RE.test(text.slice(0, 350)))) && area > viewport * 0.02) {
                             if (hideElement(node, "ANNOYANCE", "Cookie/隐私横幅")) {
                                 newlyBlocked++;
                             }
-                        } else if (POPUP_CLASS_RE.test(tokens) && area > viewport * 0.08) {
+                        } else if (!isSemanticModal(node) && AD_POPUP_CLASS_RE.test(tokens) && area > viewport * 0.08) {
                             if (hideElement(node, "POPUP", "悬浮弹窗遮罩")) {
                                 newlyBlocked++;
                             }
@@ -722,6 +754,10 @@ public enum BuiltInExtensions {
                 window.addEventListener("keydown", onPickerKeydown, true);
             }
 
+            window.addEventListener("pointerdown", markUserInteraction, { capture: true, passive: true });
+            window.addEventListener("click", markUserInteraction, { capture: true, passive: true });
+            window.addEventListener("keydown", markUserInteraction, { capture: true, passive: true });
+
             // Initialize from storage
             chrome.storage.local.get(["adblockConfig"], function(res) {
                 if (res && res.adblockConfig) {
@@ -743,6 +779,9 @@ public enum BuiltInExtensions {
                 if (!msg) return;
                 if (msg.type === "ZHUO_EXTENSION_DISABLED") {
                     window.__zhuoAdblockLoaded = false;
+                    window.removeEventListener("pointerdown", markUserInteraction, { capture: true, passive: true });
+                    window.removeEventListener("click", markUserInteraction, { capture: true, passive: true });
+                    window.removeEventListener("keydown", markUserInteraction, { capture: true, passive: true });
                     stopPicker();
                     stopObserver();
                     restoreHiddenElements();

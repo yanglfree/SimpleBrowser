@@ -859,4 +859,140 @@ final class ExtensionSystemTests: XCTestCase {
         }
         wait(for: [pageIsolationExp], timeout: 2.0)
     }
+
+    func testAdBlockPreservesLegitimateModalsWhileBlockingAnnoyances() throws {
+        let manager = ExtensionManager(rootDirectory: tempDir, persistsToDisk: false)
+        let stateStore = TabStateStore(isPersistenceEnabled: false)
+        let session = BrowserSession(
+            stateStore: stateStore,
+            extensionManager: manager,
+            restoresPreviousSession: false
+        )
+        let tab = session.createTab(url: "https://example.com/moments/", select: true)
+        let controller = try XCTUnwrap(session.controller(for: tab.id))
+        let webView = try XCTUnwrap(controller.webView)
+        webView.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        webView.layoutSubtreeIfNeeded()
+        let adBlock = try XCTUnwrap(manager.extensionItem(forID: BuiltInExtensions.adBlockID))
+
+        let fillerText = String(repeating: "这是一段用于模拟动态正文内容的示例文字，确保页面主体文本长度足够长，避免触发正文字数占比过滤。", count: 20)
+        let html = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <title>Moments Test</title>
+        <style>
+            [hidden] { display: none !important; }
+            .moment-modal-overlay,
+            .moment-modal-backdrop,
+            .image-viewer-overlay,
+            .login-modal { position: fixed; inset: 0; }
+        </style>
+        </head>
+        <body>
+            <main id="moments-main">\(fillerText)</main>
+            <div id="momentModalOverlay" class="moment-modal-overlay" hidden>
+                <div class="moment-modal-backdrop"></div>
+                <div class="moment-modal-dialog" role="dialog" aria-modal="true">
+                    <form>
+                        <textarea placeholder="写点什么"></textarea>
+                        <button type="submit">发布动态</button>
+                    </form>
+                </div>
+            </div>
+            <div class="image-viewer-overlay">图片灯箱预览</div>
+            <div class="login-modal" role="dialog">
+                <input type="password" placeholder="密码">
+                <p>登录即代表同意《隐私政策》</p>
+            </div>
+            <div id="app-nag" class="download-app-overlay" style="position:fixed;left:0;right:0;bottom:0;height:260px;">打开App立即下载</div>
+            <div id="cookie-wall" class="cookie-notice" style="position:fixed;left:0;right:0;bottom:0;height:120px;">We use cookies to improve your experience. Accept all cookies.</div>
+        </body>
+        </html>
+        """
+        webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/moments/")!)
+
+        let loadExp = expectation(description: "html loaded")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { loadExp.fulfill() }
+        wait(for: [loadExp], timeout: 2.0)
+
+        manager.evaluateExtensionScripts(adBlock, on: webView, tabID: tab.id, urlString: "https://example.com/moments/")
+
+        let initialScanExp = expectation(description: "initial adblock scan done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { initialScanExp.fulfill() }
+        wait(for: [initialScanExp], timeout: 2.0)
+
+        let openModalExp = expectation(description: "open compose modal and inject dynamic annoyances")
+        webView.evaluateJavaScript("""
+            (function() {
+                var overlay = document.getElementById('momentModalOverlay');
+                overlay.hidden = false;
+                var marker = document.createElement('span');
+                marker.textContent = 'mounted';
+                overlay.querySelector('.moment-modal-dialog').appendChild(marker);
+
+                var dynNag = document.createElement('div');
+                dynNag.id = 'dynamic-app-nag';
+                dynNag.className = 'download-app-overlay';
+                dynNag.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:260px;';
+                dynNag.textContent = '打开App立即下载';
+                document.body.appendChild(dynNag);
+
+                var dynCookie = document.createElement('div');
+                dynCookie.id = 'dynamic-cookie-wall';
+                dynCookie.className = 'cookie-notice';
+                dynCookie.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:120px;';
+                dynCookie.textContent = 'We use cookies to improve your experience. Accept all cookies.';
+                document.body.appendChild(dynCookie);
+                return true;
+            })();
+        """, in: nil, in: .page) { result in
+            if case .failure(let err) = result {
+                XCTFail("Failed to mutate DOM: \(err)")
+            }
+            openModalExp.fulfill()
+        }
+        wait(for: [openModalExp], timeout: 2.0)
+
+        let mutationScanExp = expectation(description: "mutation scan done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { mutationScanExp.fulfill() }
+        wait(for: [mutationScanExp], timeout: 2.0)
+
+        let domCheckExp = expectation(description: "dom check")
+        webView.evaluateJavaScript("""
+            JSON.stringify({
+                modalVisible: getComputedStyle(document.getElementById('momentModalOverlay')).display !== 'none',
+                modalNotMarkedHidden: !document.getElementById('momentModalOverlay').hasAttribute('data-zhuo-extension-hidden'),
+                backdropVisible: getComputedStyle(document.querySelector('#momentModalOverlay .moment-modal-backdrop')).display !== 'none',
+                lightboxVisible: getComputedStyle(document.querySelector('.image-viewer-overlay')).display !== 'none',
+                loginVisible: getComputedStyle(document.querySelector('.login-modal')).display !== 'none',
+                appNagHidden: getComputedStyle(document.getElementById('app-nag')).display === 'none',
+                cookieWallHidden: getComputedStyle(document.getElementById('cookie-wall')).display === 'none',
+                dynAppNagHidden: getComputedStyle(document.getElementById('dynamic-app-nag')).display === 'none',
+                dynAppNagMarkedByAdBlock: document.getElementById('dynamic-app-nag').getAttribute('data-zhuo-extension-hidden') === 'ext-adblock',
+                dynCookieHidden: getComputedStyle(document.getElementById('dynamic-cookie-wall')).display === 'none',
+                dynCookieMarkedByAdBlock: document.getElementById('dynamic-cookie-wall').getAttribute('data-zhuo-extension-hidden') === 'ext-adblock'
+            })
+        """, in: nil, in: .page) { result in
+            if case .success(let value) = result,
+               let json = (value as? String)?.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: json) as? [String: Bool] {
+                XCTAssertEqual(dict["modalVisible"], true, "raw=\(value)")
+                XCTAssertEqual(dict["modalNotMarkedHidden"], true, "raw=\(value)")
+                XCTAssertEqual(dict["backdropVisible"], true, "raw=\(value)")
+                XCTAssertEqual(dict["lightboxVisible"], true, "raw=\(value)")
+                XCTAssertEqual(dict["loginVisible"], true, "raw=\(value)")
+                XCTAssertEqual(dict["appNagHidden"], true, "raw=\(value)")
+                XCTAssertEqual(dict["cookieWallHidden"], true, "raw=\(value)")
+                XCTAssertEqual(dict["dynAppNagHidden"], true, "raw=\(value)")
+                XCTAssertEqual(dict["dynAppNagMarkedByAdBlock"], true, "raw=\(value)")
+                XCTAssertEqual(dict["dynCookieHidden"], true, "raw=\(value)")
+                XCTAssertEqual(dict["dynCookieMarkedByAdBlock"], true, "raw=\(value)")
+            } else {
+                XCTFail("Failed to inspect modal DOM: \(result)")
+            }
+            domCheckExp.fulfill()
+        }
+        wait(for: [domCheckExp], timeout: 2.0)
+    }
 }
