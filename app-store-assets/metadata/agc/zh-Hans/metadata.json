@@ -43,8 +43,7 @@
     "已选出境声明"
   ],
   "blocked": [
-    "Huawei Account Kit OAuth client_id missing from ohos/entry/src/main/module.json5",
-    "Optional: set HUAWEI_CLIENT_ID secret in cloudflare/auth-service for strict idToken audience check",
+    "Confirm Huawei Account Kit is enabled in Developer Center open capabilities console",
     "Fresh 1.1.0 real-device QA pass (Phone / Tablet / 2in1)",
     "Release 1.1.0 (1000027) app_gallery .app build and manual Developer Center submission",
     "Update store privacy labels to declare optional cloud sync and opt-in trending.youdroid.top diagnostics"

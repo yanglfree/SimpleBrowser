@@ -209,3 +209,11 @@ test('launcher icon has one unambiguous 1024px PNG resource', () => {
   assert.equal(png.readUInt32BE(16), 1024);
   assert.equal(png.readUInt32BE(20), 1024);
 });
+
+test('Harmony module.json5 declares Huawei Account Kit client_id metadata', () => {
+  const raw = read('ohos/entry/src/main/module.json5').replace(/,(\s*[}\]])/g, '$1');
+  const manifest = JSON.parse(raw);
+  const metadata = manifest.module?.metadata ?? [];
+  const clientId = metadata.find(entry => entry.name === 'client_id');
+  assert.equal(clientId?.value, '6917615697859663256');
+});

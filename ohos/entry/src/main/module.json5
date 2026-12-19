@@ -43,7 +43,13 @@
           "abilities": ["EntryAbility"],
           "when": "inuse"
         }
-      },
+      }
+    ],
+    "metadata": [
+      {
+        "name": "client_id",
+        "value": "6917615697859663256"
+      }
     ],
     "abilities": [
       {

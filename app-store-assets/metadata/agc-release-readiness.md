@@ -50,11 +50,11 @@ Supported deletion behavior:
 | Public privacy policy | Published and verified (2026-11-26 wording) | Keep `https://browser.youdroid.top/privacy.html` in the store draft; matches in-app `PrivacyConsentDialog.ets`. |
 | In-app legal disclosures & links | Aligned in `1.1.0` | `PrivacyConsentDialog.ets` matches live `web/privacy.html`; `SettingsPage.ets` exposes User Agreement, Privacy Policy, and telemetry upload disclosure. |
 | Phone / Tablet / PC (2in1) store screenshots | Live `1.0.3` already has 3 screenshots for each device type (`4` Phone, `5` Tablet, `19` 2in1) | Optionally refresh PC/2in1 & Phone screenshots to showcase new `DesktopBookmarkBar`, inline omnibox, and account sync. |
-| Huawei Account Kit `client_id` metadata | Missing from `ohos/entry/src/main/module.json5` | Obtain OAuth `client_id` from Developer Center (`项目设置 → 常规 → 应用信息`), confirm Account Kit is enabled, and configure `module.json5` `metadata`. |
+| Huawei Account Kit `client_id` metadata | Configured (2026-12-19) | `metadata[name="client_id"] = "6917615697859663256"` added to `ohos/entry/src/main/module.json5` (confirm Account Kit enabled in Developer Center console before device QA). |
 | Developer Center certificate fingerprints | Registered and verified (2026-12-19) | Both active `all_debug` and `all_dis` cert SHA-256 fingerprints are registered via `connect-api-cli provision fp-add` and verified via `provision fp-list` (`totalCount: 3`, including 1 legacy fingerprint). |
-| Backend Huawei OAuth verification | `cloudflare/auth-service` currently lacks `HUAWEI_CLIENT_ID` secret | Optionally set `HUAWEI_CLIENT_ID` on `cloudflare/auth-service` to enforce strict `aud` validation on Huawei `idToken`. |
+| Backend Huawei OAuth verification | Configured (2026-12-19) | `HUAWEI_CLIENT_ID` secret set on `cloudflare/auth-service` (`zhuobrowser-auth-service`) to enforce strict `aud` validation on Huawei `idToken`. |
 | Fresh `1.1.0` real-device QA | Last device QA was `2026-11-22` on `1.0.3` (no `hdc` device currently attached) | Run Phone / Tablet / 2in1 regression QA after `client_id` and final build are ready, covering WebView dialogs/popups, 2in1 desktop UX, adblock modal fix, TLS error classification, and account login/sync. |
-| Store App Pack (`app_gallery`) | Not yet built for `1.1.0` | Build and verify via `scripts/mobile_cicd/build_harmony_artifacts.sh` once `client_id` is configured, then manually upload/associate/submit in Developer Center. |
+| Store App Pack (`app_gallery`) | Candidate built locally (`1.1.0 / 1000027`) | Build and verify via `scripts/mobile_cicd/build_harmony_artifacts.sh` to `output/harmony-release-1.1.0/ZhuoBrowser-HarmonyOS-1.1.0+1000027.app` (local gitignored artifact; manual Developer Center upload/submission still pending real-device QA). |
 | Filing material | App shows `鄂ICP备2024064800号-14A` | Keep supporting console record up to date. |
 
 ## Verification notes
