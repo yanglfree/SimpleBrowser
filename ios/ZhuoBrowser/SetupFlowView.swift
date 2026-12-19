@@ -19,6 +19,21 @@ struct SetupFlowView: View {
     }
 }
 
+enum PrivacyConsentCopy {
+    static let termsSections: [(heading: String, body: String)] = [
+        ("1. 服务定位", "卓阅是一款以简洁阅读与本地浏览为主的客户端工具，网页内容及第三方服务由对应站点提供与负责。"),
+        ("2. 合规与使用边界", "请勿利用本应用从事违法违规访问或传播受限内容；对于广告拦截与页面显示增强，应用仅对当前设备渲染结果生效。"),
+        ("3. Pro 会员说明", "如您选购高级能力，订单与订阅均通过 Apple App Store 结算并遵循系统订阅管理规则。")
+    ]
+
+    static let privacySections: [(heading: String, body: String)] = [
+        ("1. 本地优先存储", "默认情况下，标签页、浏览历史、书签、站点权限、拦截规则与离线文章均仅保存在您的设备本地。"),
+        ("2. 无痕模式", "无痕标签页不写入历史记录或本地持久化会话，并在全部无痕标签关闭时清理非持久网站数据。"),
+        ("3. 权限与网络请求", "涉及相机、麦克风或定位请求时，卓阅会在系统弹窗前先向您二次确认；除必要的规则更新、搜索引擎与您主动访问的网页外，不收集个人浏览画像。"),
+        ("4. 可选云同步、统计与会员校验", "云端同步账号与性能使用统计均默认关闭、完全可选。登录同步后可在「账号中心」随时永久注销；开启统计后仅向 trending.youdroid.top 上报匿名可靠性与功能使用事件，不含网址、搜索词与正文；Pro 购买校验会向 gateway.youdroid.top 发送商店交易凭据与随机安装标识。")
+    ]
+}
+
 private enum ConsentDocTab: Int, CaseIterable {
     case terms
     case privacy
@@ -39,18 +54,8 @@ private enum ConsentDocTab: Int, CaseIterable {
 
     var sections: [(heading: String, body: String)] {
         switch self {
-        case .terms:
-            return [
-                ("1. 服务定位", "卓阅是一款以简洁阅读与本地浏览为主的客户端工具，网页内容及第三方服务由对应站点提供与负责。"),
-                ("2. 合规与使用边界", "请勿利用本应用从事违法违规访问或传播受限内容；对于广告拦截与页面显示增强，应用仅对当前设备渲染结果生效。"),
-                ("3. Pro 会员说明", "如您选购高级能力，订单与订阅均通过 Apple App Store 结算并遵循系统订阅管理规则。")
-            ]
-        case .privacy:
-            return [
-                ("1. 本地优先存储", "默认情况下，标签页、浏览历史、书签、站点权限、拦截规则与离线文章均仅保存在您的设备本地。"),
-                ("2. 无痕模式", "无痕标签页不写入历史记录或本地持久化会话，并在全部无痕标签关闭时清理非持久网站数据。"),
-                ("3. 权限与网络请求", "涉及相机、麦克风或定位请求时，卓阅会在系统弹窗前先向您二次确认；除必要的规则更新、搜索引擎与您主动访问的网页外，不收集个人浏览画像。")
-            ]
+        case .terms: return PrivacyConsentCopy.termsSections
+        case .privacy: return PrivacyConsentCopy.privacySections
         }
     }
 }

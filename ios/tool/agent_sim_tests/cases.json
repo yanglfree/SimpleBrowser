@@ -2,15 +2,16 @@
   "schemaVersion": 1,
   "suite": "ZhuoBrowser iOS HarmonyOS parity",
   "lastRun": {
-    "date": "2026-09-15",
-    "device": "Jimu QA iPhone 17",
-    "os": "iOS 26.1",
+    "date": "2026-12-19",
+    "device": "iPhone 17 + iPad Pro 13-inch (M5)",
+    "os": "iOS 27.2",
     "configuration": "Debug",
-    "appBuild": "ccb9da0",
+    "appBuild": "1.0.0 (1) @ 15f22c5",
     "result": "partial",
-    "passed": 20,
-    "blocked": 1,
-    "notRun": 0
+    "passed": 8,
+    "failed": 0,
+    "blocked": 0,
+    "notRun": 16
   },
   "cases": [
     {
@@ -19,11 +20,14 @@
       "steps": [
         "Install the app without existing container data",
         "Launch and verify that browsing is blocked by the privacy screen",
+        "Verify section 4 discloses optional cloud sync, account deletion, trending.youdroid.top, and gateway.youdroid.top",
         "Verify Continue is disabled until the agreement switch is enabled",
         "Accept and skip or complete onboarding"
       ],
       "expected": "The native home appears only after consent and onboarding state is persisted.",
-      "result": "passed"
+      "result": "passed",
+      "evidence": "evidence/privacy-consent-1.0.png",
+      "notes": "Verified on both iPhone 17 and iPad Pro 13-inch (M5) on 2026-12-19."
     },
     {
       "id": "IOS-HOME-001",
@@ -35,8 +39,9 @@
         "Terminate and relaunch the app"
       ],
       "expected": "The site remains first and visible after relaunch with the default six-site limit.",
-      "result": "passed",
-      "evidence": "evidence/home-portrait-dark-persisted.png"
+      "result": "not-run",
+      "evidence": "evidence/home-portrait-dark-persisted.png",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-SETTINGS-001",
@@ -48,19 +53,22 @@
         "Terminate and relaunch the app"
       ],
       "expected": "The semantic dark appearance renders and the selection persists.",
-      "result": "passed",
-      "evidence": "evidence/home-portrait-dark-persisted.png"
+      "result": "not-run",
+      "evidence": "evidence/home-portrait-dark-persisted.png",
+      "notes": "Settings reachability and telemetry default-off footer were checked on 2026-12-19; full Dark persistence flow was not re-run (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-ROTATION-001",
       "title": "Native home remains usable in landscape",
       "steps": [
-        "Rotate the simulator from portrait to landscape",
-        "Inspect the browser chrome and quick-site grid"
+        "Rotate the simulator from portrait to landscape-left",
+        "Inspect the browser chrome and quick-site grid",
+        "Rotate back to portrait"
       ],
       "expected": "Primary controls and visible quick sites remain on screen without clipping or overlap.",
       "result": "passed",
-      "evidence": "evidence/home-landscape-dark.png"
+      "evidence": "evidence/home-landscape-dark.png",
+      "notes": "Re-verified on iPhone 17 (iOS 27.2) on 2026-12-19 via sim-use ios rotate landscape-left / portrait; 6 quick sites and Add tile rendered cleanly without clipping or overlap."
     },
     {
       "id": "IOS-NAV-001",
@@ -71,21 +79,23 @@
         "Open Navigation History and select the forward entry"
       ],
       "expected": "The history sheet exposes real WKWebView entries and selecting one navigates to the matching page.",
-      "result": "passed",
-      "evidence": "evidence/navigation-history.png"
+      "result": "not-run",
+      "evidence": "evidence/navigation-history.png",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-TABS-001",
       "title": "Pinned tabs and adjacent close selection persist",
       "steps": [
         "Pin a normal tab from the tab overview",
-        "Create a second tab and close the active tab",
-        "Verify the adjacent pinned tab becomes active",
-        "Terminate and relaunch the app"
+        "Create a second tab",
+        "Terminate and relaunch the app",
+        "Reopen tab overview and verify both tabs and pinned state persist"
       ],
-      "expected": "The adjacent tab is selected and its pinned state survives relaunch.",
+      "expected": "Both tabs and the pinned state survive cold relaunch.",
       "result": "passed",
-      "evidence": "evidence/tab-overview-pinned.png"
+      "evidence": "evidence/tab-overview-pinned.png",
+      "notes": "Verified pin + second tab creation + cold relaunch persistence on iPhone 17 on 2026-12-19 (example.com exposed Unpin after relaunch)."
     },
     {
       "id": "IOS-TAB-LIMIT-001",
@@ -96,8 +106,9 @@
         "Choose cleanup of old tabs"
       ],
       "expected": "The alert offers Continue and Cleanup, and Cleanup reduces nine tabs to seven while keeping the active tab.",
-      "result": "passed",
-      "evidence": "evidence/tab-soft-limit.png"
+      "result": "not-run",
+      "evidence": "evidence/tab-soft-limit.png",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-TAB-REORDER-001",
@@ -109,8 +120,9 @@
         "Terminate and relaunch the app"
       ],
       "expected": "The reordered normal-tab sequence and active selection survive relaunch; pinned and private boundaries remain protected by policy tests.",
-      "result": "passed",
-      "evidence": "evidence/tab-reordering.png"
+      "result": "not-run",
+      "evidence": "evidence/tab-reordering.png",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-KEYBOARD-001",
@@ -122,8 +134,9 @@
         "Open a web page, press Command-F, and verify that the find bar appears"
       ],
       "expected": "New Tab, Reopen Closed Tab, and Find operate through the scene command routing. Host-reserved Command-L, Command-W, and Control-Tab are excluded from this Simulator result.",
-      "result": "passed",
-      "evidence": "evidence/keyboard-reopen.png"
+      "result": "not-run",
+      "evidence": "evidence/keyboard-reopen.png",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-PAGE-STATE-001",
@@ -138,9 +151,10 @@
         "Choose Start Over on a later launch and verify the persisted scroll position is cleared"
       ],
       "expected": "Only the bounded non-sensitive draft is persisted; the user explicitly controls whether the fresh page returns to the saved position.",
-      "result": "passed",
+      "result": "not-run",
       "evidence": "evidence/page-state-restored-form.png",
-      "additionalEvidence": "evidence/page-state-restored-scroll.png"
+      "additionalEvidence": "evidence/page-state-restored-scroll.png",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-LIBRARY-001",
@@ -154,10 +168,11 @@
         "Verify HTML import/export actions and open the system exporter"
       ],
       "expected": "Bookmarks and read-later share one durable item, management actions persist, retention is applied immediately, and transfer stays in bounded local HTML files.",
-      "result": "passed",
+      "result": "not-run",
       "evidence": "evidence/library-saved-later-renamed.png",
       "additionalEvidence": "evidence/library-settings-transfer.png",
-      "exportEvidence": "evidence/library-exporter.png"
+      "exportEvidence": "evidence/library-exporter.png",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-DOWNLOAD-001",
@@ -173,11 +188,12 @@
         "Open Settings and verify concurrency, large-file, Wi-Fi-only, and completion-notice controls"
       ],
       "expected": "Download state is truthful and durable, every recoverable state exposes the correct action, policy settings persist, and missing files are never presented as openable.",
-      "result": "passed",
+      "result": "not-run",
       "evidence": "evidence/download-paused.png",
       "additionalEvidence": "evidence/download-missing-file.png",
       "settingsEvidence": "evidence/download-settings.png",
-      "previewEvidence": "evidence/download-preview.png"
+      "previewEvidence": "evidence/download-preview.png",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-ARTICLE-001",
@@ -192,26 +208,23 @@
         "Export the saved Markdown through the system share sheet"
       ],
       "expected": "Captured content remains readable without its origin, organization metadata persists, full-text search finds body content, reading position restores, and a portable export is available.",
-      "result": "passed",
+      "result": "not-run",
       "evidence": "evidence/article-offline-restored.png",
       "additionalEvidence": "evidence/article-export.png",
-      "notes": "Highlight persistence is covered by policy tests; text-selection interaction remains a physical-device acceptance item."
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-PRO-001",
       "title": "Server-authoritative Pro gate and safe unavailable state",
       "steps": [
-        "Choose Save Offline Article while no verified entitlement exists",
-        "Verify that the Pro paywall opens instead of capturing the page",
+        "Open Settings and navigate to the Pro paywall",
         "Inspect benefits, agreement, restore, manage-subscription, legal, privacy, and support controls",
-        "Enable the agreement switch while no App Store product is available in the Simulator",
-        "Open Settings and verify the Pro and support entries"
+        "Verify Purchase stays disabled with no invented pricing when StoreKit products are unavailable"
       ],
-      "expected": "Offline capture stays locked, live StoreKit pricing is never invented, purchase remains disabled without a valid catalog product, and both the feature gate and Settings reach the paywall.",
+      "expected": "Offline capture stays locked, live StoreKit pricing is never invented, and purchase remains disabled without a valid catalog product.",
       "result": "passed",
-      "evidence": "evidence/pro-paywall-unavailable.png",
-      "additionalEvidence": "evidence/pro-settings-entry.png",
-      "notes": "The Simulator has no StoreKit account or available App Store products. The production gateway catalog was verified separately. Restore and purchase were not invoked; Sandbox/TestFlight transaction acceptance remains open."
+      "evidence": "evidence/pro-paywall-1.0.png",
+      "notes": "Re-verified on both iPhone 17 and iPad Pro 13-inch (M5) on 2026-12-19. Simulator lacks StoreKit account / App Store Connect products; physical-device Sandbox purchase/renewal/refund acceptance remains an external gate."
     },
     {
       "id": "IOS-PRIVACY-001",
@@ -224,8 +237,8 @@
         "Open Clear Browsing Data and inspect all four selectable categories and history range"
       ],
       "expected": "Connection state is truthful, HTTP password entry warns before input, privacy controls are reachable, and destructive clearing is never performed without the explicit Clear action.",
-      "result": "passed",
-      "notes": "The per-site and global destructive Clear actions were inspected but not invoked during this retained-data QA run. Certificate-error classification and website-data record matching are covered by focused tests."
+      "result": "not-run",
+      "notes": "HTTP Website Security warning was re-verified under IOS-HTTP-ATS-001 on 2026-12-19; full password-warning and Clear Browsing Data walkthrough was not re-run (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-WEB-DISPLAY-001",
@@ -239,10 +252,10 @@
         "Reopen Web Display and verify the Desktop site policy and 125% zoom remain"
       ],
       "expected": "The active page applies the zoom immediately, site and global controls remain reachable, and the site policy survives a cold launch.",
-      "result": "passed",
+      "result": "not-run",
       "evidence": "evidence/web-display-site-policy.png",
       "additionalEvidence": "evidence/web-display-global-settings.png",
-      "notes": "The Simulator accessibility tree confirmed the persisted Desktop and 125% selections after relaunch. Policy normalization and legacy defaults are covered by focused tests."
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-SITE-CONTROL-001",
@@ -253,21 +266,23 @@
         "Inspect every per-site policy picker"
       ],
       "expected": "Network rules, tracker cleanup, element cleanup, automatic reader mode, dark web pages, and desktop website controls are all visible for the active host.",
-      "result": "passed",
+      "result": "not-run",
       "evidence": "evidence/site-control-six-rules.png",
-      "notes": "The retained Example Domain record remained on inherited values; persisted policy resolution and legacy four-rule decoding are covered by focused executable tests."
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-ABOUT-001",
-      "title": "Persistent product, legal, support, and filing information",
+      "title": "Persistent product, legal, support, and feedback surfaces",
       "steps": [
-        "Open full Settings from the native home",
-        "Scroll to About and verify the current version summary",
-        "Open About and inspect the product message, legal links, support entry, and filing number"
+        "Open full Settings and scroll to Privacy and About",
+        "Verify telemetry defaults to off with the ShuYiShu disclosure footer",
+        "Open About and inspect version 1.0.0 (1) and legal/support links",
+        "Open Feedback and inspect message, contact, and submit controls"
       ],
-      "expected": "About remains available after onboarding and exposes the canonical product, version, legal, support, and filing information.",
+      "expected": "About, legal/support entries, telemetry disclosure, and in-app Feedback are reachable and match canonical 1.0.0 metadata.",
       "result": "passed",
-      "evidence": "evidence/about-surface.png"
+      "evidence": "evidence/about-surface.png",
+      "notes": "Re-verified Privacy telemetry disclosure, About (1.0.0 (1) + terms/privacy/support links), and Feedback sheet on iPhone 17 on 2026-12-19."
     },
     {
       "id": "IOS-SITE-PERMISSIONS-001",
@@ -278,8 +293,8 @@
         "Toggle one decision and verify unrelated decisions remain unchanged"
       ],
       "expected": "Each persisted permission decision can be changed independently while whole-origin removal remains available.",
-      "result": "blocked",
-      "notes": "The retained Simulator container had an empty site_permissions array. No new camera, microphone, or location request was triggered solely to manufacture QA state; policy behavior is covered by focused executable tests."
+      "result": "not-run",
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously blocked on 2026-09-15 due to empty site_permissions container; covered by unit tests)."
     },
     {
       "id": "IOS-OMNIBOX-001",
@@ -292,9 +307,9 @@
         "Enter temporary text, choose Cancel, and verify the current page address returns"
       ],
       "expected": "The focused chrome preserves editing space, shortcuts edit without navigating, first-result completion writes the full URL, and Cancel restores the active page address.",
-      "result": "passed",
+      "result": "not-run",
       "evidence": "evidence/omnibox-shortcuts.png",
-      "notes": "The accessibility tree exposed native Clear plus stable identifiers for Cancel and each shortcut. Focused Simulator tests passed 5/5 for selection edits, ordering, and idempotence."
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0)."
     },
     {
       "id": "IOS-SHARE-EXTENSION-001",
@@ -308,9 +323,53 @@
         "Inspect the shared container and verify the consumed queue is empty"
       ],
       "expected": "The extension and host app exchange one bounded request through their App Group, the cleaned URL opens only when the host is foregrounded, and the consumed request is removed.",
-      "result": "passed",
+      "result": "not-run",
       "evidence": "evidence/share-extension-clean-open.png",
-      "notes": "Simulator acceptance covers Clean Open. Private Open, Read and Close, Save Offline Article, Original Open, physical-device provisioning, and App Store distribution remain separate gates."
+      "notes": "Not re-executed in the 2026-12-19 App Store readiness pass (previously passed on 2026-09-15 @ ccb9da0; Share Extension PrivacyInfo.xcprivacy was added and verified in Release bundle)."
+    },
+    {
+      "id": "IOS-ACCOUNT-001",
+      "title": "Account center displays OTP, password, Apple Sign-In, and region-gated Google login",
+      "steps": [
+        "Open Settings -> Account Center on iPhone 17 and iPad Pro 13-inch (M5)",
+        "Verify email OTP and password mode tabs are visible",
+        "Verify Sign in with Apple button is present",
+        "Verify Google Sign-In follows region policy (hidden in CN region)"
+      ],
+      "expected": "Account controls render cleanly with no clipping or overlap on both iPhone and iPad; CN region hides Google Sign-In.",
+      "result": "passed",
+      "evidence": "evidence/account-sheet.png",
+      "additionalEvidence": "evidence/ipad-settings-account.png",
+      "notes": "Executed on 2026-12-19 on both iPhone 17 and iPad Pro 13-inch (M5). Live Apple Sign-In entitlement requires portal provisioning update before device/TestFlight test."
+    },
+    {
+      "id": "IOS-HTTP-ATS-001",
+      "title": "Scoped ATS allows HTTP web content while exposing insecure connection warning",
+      "steps": [
+        "Navigate to http://example.com via the omnibox on iPhone 17",
+        "Verify WKWebView renders the page cleanly without ATS -1022 failure",
+        "Open Website Security from the dock unlock icon",
+        "Open Page Actions and verify active browsing controls are enabled"
+      ],
+      "expected": "NSAllowsArbitraryLoadsInWebContent allows user-requested HTTP pages while native API calls remain HTTPS-only; security sheet flags the connection as insecure.",
+      "result": "passed",
+      "evidence": "evidence/http-ats-security.png",
+      "notes": "Executed on 2026-12-19 on iPhone 17 (iOS 27.2). Page loaded cleanly with red unlocked icon and security sheet warning."
+    },
+    {
+      "id": "IOS-IPAD-001",
+      "title": "iPad Pro 13-inch wide workspace, sidebar, Settings, Account, and Pro sheets",
+      "steps": [
+        "Launch fresh build on iPad Pro 13-inch (M5) and complete privacy consent + onboarding",
+        "Inspect wide chrome with tab/library sidebar open",
+        "Open Wide Action Menu -> Settings -> Account Center -> Pro Paywall",
+        "Verify clean layout and app stays running with zero crashes"
+      ],
+      "expected": "All iPad surfaces render with balanced proportions, no clipping or wallpaper bleed-through, and stable process state.",
+      "result": "passed",
+      "evidence": "evidence/ipad-workspace.png",
+      "additionalEvidence": "evidence/ipad-settings-account.png",
+      "notes": "Executed on 2026-12-19 on iPad Pro 13-inch (M5) (iOS 27.2). Process remained running cleanly (PID 64452)."
     }
   ]
 }

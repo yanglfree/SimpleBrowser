@@ -6,131 +6,88 @@
   <title>ZhuoBrowser iOS Simulator QA</title>
   <style>
     :root { color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
-    body { max-width: 920px; margin: 0 auto; padding: 40px 24px 64px; line-height: 1.5; }
-    header, article { border: 1px solid color-mix(in srgb, CanvasText 16%, transparent); border-radius: 18px; padding: 22px; margin-bottom: 18px; }
+    body { max-width: 960px; margin: 0 auto; padding: 40px 24px 64px; line-height: 1.5; }
+    header, article, section { border: 1px solid color-mix(in srgb, CanvasText 16%, transparent); border-radius: 18px; padding: 22px; margin-bottom: 18px; }
     h1, h2 { margin: 0 0 10px; }
     p { margin: 6px 0; }
     .pass { color: #1b8f55; font-weight: 700; }
+    .muted { color: color-mix(in srgb, CanvasText 62%, transparent); }
     .meta { color: color-mix(in srgb, CanvasText 62%, transparent); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 14px; }
+    .metric { border: 1px solid color-mix(in srgb, CanvasText 14%, transparent); border-radius: 12px; padding: 12px 14px; }
+    .metric strong { display: block; font-size: 1.5rem; }
     img { display: block; max-width: min(100%, 420px); max-height: 640px; object-fit: contain; border-radius: 14px; margin-top: 14px; background: #20231f; }
-    code { font-family: ui-monospace, SFMono-Regular, monospace; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.94rem; }
+    th, td { border-top: 1px solid color-mix(in srgb, CanvasText 14%, transparent); padding: 8px 10px; text-align: left; vertical-align: top; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   </style>
 </head>
 <body>
   <header>
-    <h1>ZhuoBrowser iOS Simulator QA</h1>
-    <p class="pass">20 scenarios passed · 1 blocked</p>
-    <p class="meta">2026-09-15 · Jimu QA iPhone 17 · iOS 26.1 · Debug · ccb9da0</p>
+    <h1>ZhuoBrowser iOS Simulator QA — 1.0 App Store Readiness</h1>
+    <p class="pass">8 passed · 0 failed · 0 blocked · 16 not-run (legacy 2026-09-15 cases preserved in catalog)</p>
+    <p class="meta">2026-12-19 · iPhone 17 + iPad Pro 13-inch (M5) · iOS 27.2 · Debug · 1.0.0 (1) @ 15f22c5</p>
+    <div class="grid">
+      <div class="metric"><strong>24</strong>Total cases</div>
+      <div class="metric"><strong>8</strong>Passed today</div>
+      <div class="metric"><strong>0</strong>Failed</div>
+      <div class="metric"><strong>0</strong>Blocked</div>
+      <div class="metric"><strong>16</strong>Not run today</div>
+      <div class="metric"><strong>265/265</strong>Unit tests</div>
+    </div>
   </header>
+
   <article>
-    <h2><code>IOS-SETUP-001</code> Privacy gate and onboarding</h2>
-    <p>Continue remained disabled before consent. Accepting consent entered onboarding, and completing the flow revealed the native home.</p>
+    <h2><code>IOS-SETUP-001</code> First launch privacy gate &amp; onboarding</h2>
+    <p>Privacy consent blocks browsing until toggled on. Section 4 discloses optional cloud sync, permanent account deletion, <code>trending.youdroid.top</code>, and <code>gateway.youdroid.top</code>. Verified on iPhone 17 and iPad Pro 13-inch (M5).</p>
+    <img src="evidence/privacy-consent-1.0.png" alt="Updated iOS 1.0 privacy consent screen with section 4">
   </article>
+
   <article>
-    <h2><code>IOS-HOME-001</code> Quick-site visibility and persistence</h2>
-    <p>OpenAI was inserted into the visible six-site window and remained first after terminating and relaunching the app.</p>
-    <img src="evidence/home-portrait-dark-persisted.png" alt="Persisted OpenAI quick site on the portrait native home">
+    <h2><code>IOS-ACCOUNT-001</code> Account Center (iPhone + iPad)</h2>
+    <p>Email OTP / password tabs and Sign in with Apple render cleanly with no clipping. Google Sign-In is hidden under CN region policy.</p>
+    <img src="evidence/account-sheet.png" alt="Account Center sheet on iPhone 17">
   </article>
+
   <article>
-    <h2><code>IOS-SETTINGS-001</code> Appearance and start-page settings</h2>
-    <p>Appearance, quick-site visibility/count, background, and quick-site management controls were reachable. Dark appearance persisted across relaunch.</p>
+    <h2><code>IOS-PRO-001</code> Server-authoritative Pro paywall</h2>
+    <p>Simulator safely displays the unavailable state without invented pricing and keeps Purchase disabled. Restore, Manage Subscriptions, Terms, Privacy, and Support entries remain accessible.</p>
+    <img src="evidence/pro-paywall-1.0.png" alt="Pro paywall unavailable state on iPhone 17">
   </article>
+
   <article>
-    <h2><code>IOS-ROTATION-001</code> Landscape layout</h2>
-    <p>Browser chrome and the visible quick-site grid remained accessible without clipping or overlap.</p>
-    <img src="evidence/home-landscape-dark.png" alt="Native home rendered in landscape dark appearance">
+    <h2><code>IOS-HTTP-ATS-001</code> Scoped ATS HTTP web content &amp; security warning</h2>
+    <p><code>http://example.com</code> loaded cleanly in <code>WKWebView</code> via <code>NSAllowsArbitraryLoadsInWebContent = true</code> while native calls remain HTTPS-only. The Website Security sheet flagged the connection as insecure, and all active Page Actions became enabled.</p>
+    <img src="evidence/http-ats-security.png" alt="HTTP example.com loaded with insecure Website Security sheet">
   </article>
+
   <article>
-    <h2><code>IOS-NAV-001</code> Back, forward, and navigation history</h2>
-    <p>Returning from IANA to Example Domain enabled Forward. The history sheet exposed the real WKWebView entries and navigated to the selected entry.</p>
-    <img src="evidence/navigation-history.png" alt="Navigation history showing backward and forward entries">
+    <h2><code>IOS-IPAD-001</code> iPad Pro 13-inch wide workspace &amp; sheets</h2>
+    <p>Wide toolbar, collapsible sidebar, centered Settings card, Account Center, and Pro Paywall rendered cleanly with zero clipping or background bleed-through. Process remained healthy throughout.</p>
+    <img src="evidence/ipad-workspace.png" alt="iPad Pro 13-inch wide workspace with sidebar">
+    <img src="evidence/ipad-settings-account.png" alt="iPad Pro 13-inch Account Center sheet">
   </article>
+
   <article>
-    <h2><code>IOS-TABS-001</code> Pinned tab persistence</h2>
-    <p>The explicit pin action updated the card, adjacent close selection returned to that tab, and the pin remained after terminating and relaunching the app.</p>
-    <img src="evidence/tab-overview-pinned.png" alt="Pinned tab in the tab overview">
+    <h2><code>IOS-ABOUT-001</code>, <code>IOS-TABS-001</code> &amp; <code>IOS-ROTATION-001</code></h2>
+    <p>Settings confirmed telemetry defaults to off with the ShuYiShu disclosure footer; About displayed <code>1.0.0 (1)</code> and legal/support links; Feedback form opened and closed cleanly. Pinning <code>example.com</code> and adding a second tab persisted across cold relaunch. Rotating iPhone 17 to <code>landscape-left</code> and back to <code>portrait</code> rendered without clipping or overlap.</p>
   </article>
-  <article>
-    <h2><code>IOS-TAB-LIMIT-001</code> Soft tab limit</h2>
-    <p>The eight-tab threshold did not block creation. It offered Continue and Cleanup; Cleanup reduced nine tabs to seven while preserving the active tab.</p>
-    <img src="evidence/tab-soft-limit.png" alt="Soft tab-limit cleanup alert">
-  </article>
-  <article>
-    <h2><code>IOS-TAB-REORDER-001</code> Group-safe tab reordering</h2>
-    <p>The accessibility reorder action moved the Example Domain card while preserving the active page. The new order survived termination and relaunch; unit tests cover pinned, normal, and private group boundaries.</p>
-    <img src="evidence/tab-reordering.png" alt="Persisted reordered tabs in the tab overview">
-  </article>
-  <article>
-    <h2><code>IOS-KEYBOARD-001</code> Keyboard commands and recent-closed recovery</h2>
-    <p><code>Command-T</code> created a tab, <code>Command-Shift-T</code> restored a tab closed from the overview, and <code>Command-F</code> opened find-in-page. The macOS Simulator host reserves <code>Command-L</code>, <code>Command-W</code>, and <code>Control-Tab</code>, so those bindings are implemented and compiled but are not counted as Simulator interaction acceptance.</p>
-    <img src="evidence/keyboard-reopen.png" alt="Restored Example Domain tab after a keyboard command">
-  </article>
-  <article>
-    <h2><code>IOS-PAGE-STATE-001</code> Page-state continuity</h2>
-    <p>The local fixture persisted the normal note but not the password. The session payload contained only the <code>note</code> field and a real scroll offset of <code>2548</code>. Cold launch exposed Continue / Start Over; Continue returned to Section 5, while Start Over cleared the stored offset.</p>
-    <img src="evidence/page-state-restored-form.png" alt="Restored normal form note with the password field empty">
-    <img src="evidence/page-state-restored-scroll.png" alt="Restored final scroll checkpoint after choosing Continue">
-  </article>
-  <article>
-    <h2><code>IOS-LIBRARY-001</code> Read-later and Library management</h2>
-    <p>The page menu created one unified saved item with a visible read-later marker. Native editing persisted the renamed title, and opening that page changed its stored <code>isRead</code> value to <code>true</code>. Settings persisted the 24-hour history-retention choice; HTML import/export actions were visible and the system exporter opened with the default <code>browser-bookmarks</code> filename.</p>
-    <img src="evidence/library-saved-later-renamed.png" alt="Renamed read-later item in the native Library">
-    <img src="evidence/library-settings-transfer.png" alt="History retention and HTML bookmark transfer settings">
-    <img src="evidence/library-exporter.png" alt="System HTML bookmark exporter with the default filename">
-  </article>
-  <article>
-    <h2><code>IOS-DOWNLOAD-001</code> Durable download management</h2>
-    <p>A 100 MB streamed fixture exposed live byte progress and moved through downloading, paused, resumed, cold-launch interrupted, retrying, and canceled states. A completed fixture opened in Quick Look; after its file was removed outside the app, cold launch changed the record to a missing-file failure instead of offering Open. Settings exposed and persisted concurrency, large-file threshold, Wi-Fi-only, and completion-notice controls.</p>
-    <img src="evidence/download-paused.png" alt="Paused streamed download with progress and resume action">
-    <img src="evidence/download-missing-file.png" alt="Canceled and missing-file download recovery states">
-    <img src="evidence/download-settings.png" alt="Download concurrency and network policy settings">
-    <img src="evidence/download-preview.png" alt="Completed fixture opened with Quick Look">
-  </article>
-  <article>
-    <h2><code>IOS-ARTICLE-001</code> Offline article lifecycle</h2>
-    <p>The shared capture script saved the fixture body and image, a body-only keyword returned the article, and tags, topic, and note metadata persisted. After the fixture server stopped and the app cold-launched, the local reader reopened near the final checkpoint with its image available. Markdown export opened the system share sheet. Highlight storage and relocation are policy-tested; text-selection interaction remains a physical-device acceptance item.</p>
-    <img src="evidence/article-offline-restored.png" alt="Offline article reopened near its saved reading position after the fixture server stopped">
-    <img src="evidence/article-export.png" alt="Portable Markdown article in the system share sheet">
-  </article>
-  <article>
-    <h2><code>IOS-PRO-001</code> Server-authoritative Pro gate</h2>
-    <p>Save Offline Article opened the Pro paywall without writing a new capture. The paywall exposed benefits, agreement, restore, subscription management, legal, privacy, and support controls. No App Store products were available to this Simulator account, so no price was invented and Purchase remained disabled even after agreement; the production gateway catalog was verified separately. Settings exposed both Pro and support entries. Simulator interaction does not cover a real Sandbox purchase, renewal, refund, or restore.</p>
-    <img src="evidence/pro-paywall-unavailable.png" alt="Pro paywall safely showing unavailable App Store products">
-    <img src="evidence/pro-settings-entry.png" alt="Pro membership and support entries in Settings">
-  </article>
-  <article>
-    <h2><code>IOS-PRIVACY-001</code> Site privacy and connection security</h2>
-    <p>The local HTTP fixture showed an insecure connection state, and focusing its password field produced a native warning before any text was entered. The same panel reported <code>example.com</code> as an encrypted HTTPS connection and explicitly described WKWebView's certificate-detail boundary. Settings exposed the persisted cookie-on-close switch and a selective clearing sheet for history, Cookie/storage, cache, and permissions, with a separate history range. Destructive Clear actions were inspected but not invoked against retained Simulator data.</p>
-  </article>
-  <article>
-    <h2><code>IOS-WEB-DISPLAY-001</code> Web appearance, user-agent policy, and site zoom</h2>
-    <p>The page menu exposed one-shot Mobile/Desktop actions plus per-site and global user-agent policy. Example Domain immediately applied 125% zoom and retained both Desktop and 125% after a cold launch. Global Settings exposed system/light/dark webpage appearance and 12/14/16/18 pt minimum-font choices; the selected 18 pt value was visible before relaunch. Focused tests cover legacy defaults, normalization, resolution, and round-trip persistence.</p>
-    <img src="evidence/web-display-site-policy.png" alt="Persisted per-site Desktop user-agent and 125 percent zoom settings">
-    <img src="evidence/web-display-global-settings.png" alt="Global webpage appearance and minimum font size controls">
-  </article>
-  <article>
-    <h2><code>IOS-SITE-CONTROL-001</code> Six-rule site controls</h2>
-    <p>Example Domain exposed all six Harmony-matched per-site policies: network rules, tracker cleanup, element cleanup, automatic reader mode, dark web pages, and desktop website. The retained record stayed inherited; focused executable tests cover persistence, precedence, and legacy decoding.</p>
-    <img src="evidence/site-control-six-rules.png" alt="Six per-site policy controls for Example Domain">
-  </article>
-  <article>
-    <h2><code>IOS-ABOUT-001</code> Persistent About surface</h2>
-    <p>Settings showed the current <code>1.0.0 (1)</code> version and opened a persistent About surface containing the product message, user agreement, privacy policy, support entry, and filing number.</p>
-    <img src="evidence/about-surface.png" alt="About surface with product, legal, support, and filing information">
-  </article>
-  <article>
-    <h2><code>IOS-SITE-PERMISSIONS-001</code> Per-kind site permission editing</h2>
-    <p>The scenario is blocked because the retained Simulator container has no saved site permission records. Camera, microphone, and location access was not requested merely to manufacture QA state. Independent mutation and preservation behavior remains covered by focused executable tests.</p>
-  </article>
-  <article>
-    <h2><code>IOS-OMNIBOX-001</code> Omnibox editing shortcuts</h2>
-    <p>Focusing the retained IANA URL selected the complete value, hid unrelated browser chrome, and exposed native Clear, explicit Cancel, current-host, <code>.com</code>, <code>.cn</code>, <code>www.</code>, and path controls. <code>.com</code> changed <code>openai</code> to <code>openai.com</code> without navigation; first-result completion wrote the full Bing URL, and Cancel restored the active IANA address after temporary input.</p>
-    <img src="evidence/omnibox-shortcuts.png" alt="Selected IANA address with clear, cancel, current-host, and domain editing controls">
-  </article>
-  <article>
-    <h2><code>IOS-SHARE-EXTENSION-001</code> Safari Share Extension round trip</h2>
-    <p>Simulator Safari automatically listed ZhuoBrowser in its share sheet. The extension read Example Domain, displayed all five inbound actions, queued Clean Open through the shared App Group, reported success, and returned to Safari. Foregrounding ZhuoBrowser created a fifth tab at the cleaned <code>https://example.com/</code> URL, and the consumed shared-container queue returned to zero pending files.</p>
-    <img src="evidence/share-extension-clean-open.png" alt="ZhuoBrowser showing the cleaned Example Domain URL after consuming a Share Extension request">
-  </article>
+
+  <section>
+    <h2>Validation &amp; Build Checks</h2>
+    <table>
+      <thead><tr><th>Check</th><th>Status</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td><code>xcodebuild test</code> (iPhone 17, iOS 27.2)</td><td class="pass">passed</td><td>265/265 passed, 0 failures (includes 4 new <code>AppStoreReadinessTests</code>)</td></tr>
+        <tr><td><code>xcodebuild build -configuration Release -destination generic/platform=iOS</code></td><td class="pass">passed</td><td>Verified <code>Assets.car</code>, both <code>PrivacyInfo.xcprivacy</code> files, <code>CFBundleIcons</code>/<code>~ipad</code>, <code>ITSAppUsesNonExemptEncryption=false</code>, <code>NSPhotoLibraryAddUsageDescription</code>, and scoped ATS in compiled bundle</td></tr>
+        <tr><td><code>sim-use app-state</code></td><td class="pass">passed</td><td>Healthy running process on both iPhone 17 and iPad Pro 13-inch (M5)</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Not Re-run Today (16 Cases)</h2>
+    <p class="muted"><code>IOS-HOME-001</code>, <code>IOS-SETTINGS-001</code>, <code>IOS-NAV-001</code>, <code>IOS-TAB-LIMIT-001</code>, <code>IOS-TAB-REORDER-001</code>, <code>IOS-KEYBOARD-001</code>, <code>IOS-PAGE-STATE-001</code>, <code>IOS-LIBRARY-001</code>, <code>IOS-DOWNLOAD-001</code>, <code>IOS-ARTICLE-001</code>, <code>IOS-PRIVACY-001</code>, <code>IOS-WEB-DISPLAY-001</code>, <code>IOS-SITE-CONTROL-001</code>, <code>IOS-SITE-PERMISSIONS-001</code>, <code>IOS-OMNIBOX-001</code>, and <code>IOS-SHARE-EXTENSION-001</code> were not re-executed in the 2026-12-19 readiness pass. Prior 2026-09-15 results are retained in <code>cases.json</code> notes.</p>
+  </section>
 </body>
 </html>

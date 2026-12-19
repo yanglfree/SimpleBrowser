@@ -40,7 +40,11 @@
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<false/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
 	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -51,5 +55,7 @@
 	<string>访问的网站在你允许后可以使用麦克风，例如语音通话。卓阅不会保存或上传录音。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>访问的网站在你允许后可以使用位置，例如地图。卓阅不会保存或上传坐标。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存网页图片或页面长截图到相册时需要此权限。卓阅不会读取你的相册内容。</string>
 </dict>
 </plist>

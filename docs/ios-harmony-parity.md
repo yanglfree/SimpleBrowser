@@ -41,3 +41,27 @@ Status values are `complete`, `partial`, `missing`, and `external-gate`.
 
 Each batch must add focused tests, pass shared-core tests and an iOS build, run
 fresh Simulator interaction QA, and land as a task-only commit.
+
+## 2026-12-19 iOS 1.0 App Store readiness pass
+
+Local code, asset, compliance, and Simulator blockers resolved:
+
+- **App Icon (`AppIcon.appiconset`)**: Added full-bleed opaque 1024×1024 RGB PNG generated from `branding/zhuo-browser/zhuo-app-icon.svg` (edge-to-edge crop, no alpha channel) and wired `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` in `ios/project.yml`.
+- **Privacy manifests (`PrivacyInfo.xcprivacy`)**: Added manifests for both `ZhuoBrowser` (`NSPrivacyTracking = false`; Required Reason APIs `UserDefaults`/`CA92.1`, `SystemBootTime`/`35F9.1`, `FileTimestamp`/`C617.1`; 7 collected data types matching `web/privacy.html`, all `Tracking = false`) and `ZhuoBrowserShareExtension` (`NSPrivacyTracking = false`, empty accessed/collected arrays).
+- **Info.plist & signing config**: Added `ITSAppUsesNonExemptEncryption = false`, `NSPhotoLibraryAddUsageDescription`, and scoped ATS (`NSAllowsArbitraryLoads = false`, `NSAllowsArbitraryLoadsInWebContent = true`). Set `DEVELOPMENT_TEAM: Y4MB2B6UD3` and `CODE_SIGN_STYLE: Automatic` for both app and share extension targets in `ios/project.yml`.
+- **Consent disclosure alignment**: Extracted `PrivacyConsentCopy` in `ios/ZhuoBrowser/SetupFlowView.swift` and added section 4 disclosing optional cloud sync, permanent account deletion, `trending.youdroid.top`, and `gateway.youdroid.top`.
+- **Regression tests**: Added `ios/ZhuoBrowserTests/AppStoreReadinessTests.swift` (4 tests covering manifests, `Info.plist`/ATS, opaque 1024×1024 icon, and consent copy).
+
+Verification:
+
+- `./Scripts/sync-core.sh && xcodegen generate --spec project.yml`: succeeded; generated project includes assets, manifests, tests, team, and icon settings.
+- `xcodebuild test` (`iPhone 17`, iOS 27.2): **265/265 passed**, 0 failures.
+- `xcodebuild build -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO`: **BUILD SUCCEEDED**; verified `Assets.car`, both `PrivacyInfo.xcprivacy` files (`plutil -lint` OK), `js/`, `rules/`, `CFBundleIcons`/`CFBundleIcons~ipad` (`AppIcon`), `ITSAppUsesNonExemptEncryption = false`, `NSPhotoLibraryAddUsageDescription`, and scoped ATS in compiled bundle.
+- Headless Simulator QA via `sim-use` (`iPhone 17` + `iPad Pro 13-inch (M5)`, iOS 27.2, `1.0.0 (1) @ 15f22c5`): **8 passed, 0 failed, 0 blocked, 16 not-run** (legacy 2026-09-15 results preserved in `ios/tool/agent_sim_tests/cases.json` notes). Verified `http://example.com` loads cleanly over HTTP with the insecure-connection warning sheet, Account Center (CN region hides Google Sign-In), Pro paywall safe unavailable state, Privacy telemetry default-off footer, About (`1.0.0 (1)`), Feedback sheet, pinned tab persistence across cold relaunch, landscape rotation, and iPad wide workspace/sidebar/sheets.
+
+Remaining external Apple Developer Portal / App Store Connect gates:
+
+1. Enable `App Groups` (`group.com.youdroid.zhuobrowser`) and `Sign in with Apple` on `com.youdroid.zhuobrowser` (and `App Groups` on `com.youdroid.zhuobrowser.share`) in Apple Developer Portal / Xcode Automatic Signing (cached Nov 27 local provisioning profiles currently show `Groups: []` and `AppleSignIn: None`).
+2. Create and submit the 3 IAP products (`com.youdroid.zhuobrowser.pro_monthly`, `.pro_yearly`, `.pro_lifetime`) in App Store Connect and complete physical-device Sandbox purchase, renewal, restore, and refund acceptance.
+3. Archive and upload to TestFlight / App Store Connect, fill App Privacy nutrition labels (aligned with `PrivacyInfo.xcprivacy` and `web/privacy.html`), upload iPhone + iPad screenshots, and submit for App Review.
+4. Post-1.0 optional: apply for Apple's Default Browser Entitlement.
