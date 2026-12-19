@@ -3,9 +3,12 @@ import { RemoteDeviceTabEntry, RemoteDeviceTabGroup } from '../models/AccountSyn
 import { AccountAuthService } from '../services/AccountAuthService';
 import { AppIcon, IconName } from './AppIcon';
 
+export const ACCOUNT_CENTER_MAX_WIDTH: number = 560;
+
 @Component
 export struct AccountCenterSheet {
   @Prop topInset: number = 0;
+  @Prop isWide: boolean = false;
   @Prop isPro: boolean = false;
   @Prop remoteDeviceTabs: RemoteDeviceTabGroup[] = [];
   onSyncNow: () => Promise<boolean> = async (): Promise<boolean> => false;
@@ -49,6 +52,7 @@ export struct AccountCenterSheet {
           .fontColor($r('app.color.text_primary'))
       }
       .width('100%')
+      .constraintSize({ maxWidth: this.isWide ? ACCOUNT_CENTER_MAX_WIDTH : '100%' })
       .padding({ left: 20, right: 20, top: this.topInset + 16, bottom: 12 })
 
       Scroll() {
@@ -62,11 +66,14 @@ export struct AccountCenterSheet {
         .width('100%')
         .padding({ left: 20, right: 20, bottom: 32 })
       }
+      .width('100%')
+      .constraintSize({ maxWidth: this.isWide ? ACCOUNT_CENTER_MAX_WIDTH : '100%' })
       .layoutWeight(1)
       .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
+    .alignItems(HorizontalAlign.Center)
     .backgroundColor($r('app.color.page_background'))
   }
 

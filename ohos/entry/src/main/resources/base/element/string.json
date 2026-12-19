@@ -425,6 +425,7 @@
     { "name": "site_permission_deny", "value": "拒绝" },
     { "name": "clear_cookies_on_tab_close", "value": "关闭标签时清除 Cookie" },
     { "name": "telemetry_switch", "value": "崩溃与性能统计" },
+    { "name": "telemetry_switch_desc", "value": "默认关闭；开启后仅在非无痕标签页向 trending.youdroid.top 上报不含网址、域名与搜索词的匿名稳定性统计。" },
     { "name": "clear_browsing_data", "value": "清除浏览数据" },
     { "name": "clear_browsing_data_message", "value": "将清除全部历史记录、Cookie 与网页缓存，书签会保留。" },
     { "name": "clear_browsing_data_confirm", "value": "清除" },

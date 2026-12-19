@@ -13,6 +13,7 @@ import {
 import { AppIcon, IconName } from './AppIcon';
 import { AppSwitch } from './AppSwitch';
 import { FeedbackSheet } from './FeedbackSheet';
+import { PRIVACY_URL, TERMS_URL } from './PrivacyConsentDialog';
 import { SearchTemplateSheet } from './SearchTemplateSheet';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { Logger } from '../utils/Logger';
@@ -222,6 +223,7 @@ export struct SettingsPage {
   onSetDefaultBrowser: () => void = (): void => {};
   onOpenPro: () => void = (): void => {};
   onOpenAccount: () => void = (): void => {};
+  onOpenUrl: (url: string) => void = (_url: string): void => {};
   onBack: () => void = (): void => {};
   @State private picker: PickerKind = PickerKind.None;
   @State private isEditingSearchTemplate: boolean = false;
@@ -478,13 +480,20 @@ export struct SettingsPage {
             this.SwitchRow({
               label: $r('app.string.telemetry_switch'),
               checked: this.viewSettings.telemetryEnabled,
-              divided: true,
+              divided: false,
               onToggle: () => {
                 const next: BrowserSettings = cloneSettings(this.viewSettings);
                 next.telemetryEnabled = !next.telemetryEnabled;
                 this.commitSettings(next);
               }
             })
+            Text($r('app.string.telemetry_switch_desc'))
+              .width('100%')
+              .fontSize(12)
+              .lineHeight(17)
+              .fontColor($r('app.color.text_secondary'))
+              .padding({ bottom: 12 })
+              .border({ width: { bottom: 1 }, color: $r('app.color.border') })
             this.ValueRow(
               $r('app.string.history_retention'),
               () => this.historyRetentionLabel(),
@@ -533,6 +542,8 @@ export struct SettingsPage {
             )
             this.ValueRowText($r('app.string.about_app'), () => this.appVersionLabel(), true, () => this.showAbout())
             this.ActionRow($r('app.string.about_feedback'), true, () => this.showFeedback())
+            this.ActionRow($r('app.string.pro_user_agreement'), true, () => this.openLegalUrl(TERMS_URL))
+            this.ActionRow($r('app.string.pro_privacy_policy'), true, () => this.openLegalUrl(PRIVACY_URL))
             this.ValueRowText($r('app.string.about_icp_label'), () => $r('app.string.about_icp_value'), false, () => {
               void this.copyIcpNumber();
             })
@@ -838,6 +849,18 @@ export struct SettingsPage {
         label: $r('app.string.about_feedback'),
         keywords: '反馈 用户反馈 意见 问题 建议 联系',
         action: () => this.showFeedback()
+      },
+      {
+        key: 'user_agreement',
+        label: $r('app.string.pro_user_agreement'),
+        keywords: '用户协议 服务条款 协议 条款',
+        action: () => this.openLegalUrl(TERMS_URL)
+      },
+      {
+        key: 'privacy_policy',
+        label: $r('app.string.pro_privacy_policy'),
+        keywords: '隐私政策 隐私协议 个人信息 权限 统计',
+        action: () => this.openLegalUrl(PRIVACY_URL)
       },
       {
         key: 'icp',
@@ -1755,6 +1778,19 @@ export struct SettingsPage {
           .onClick(() => {
             void this.copyIcpNumber();
           })
+        Row({ space: 16 }) {
+          Text($r('app.string.pro_user_agreement'))
+            .fontSize(13)
+            .fontColor($r('app.color.accent'))
+            .onClick(() => this.openLegalUrl(TERMS_URL))
+          Text($r('app.string.pro_privacy_policy'))
+            .fontSize(13)
+            .fontColor($r('app.color.accent'))
+            .onClick(() => this.openLegalUrl(PRIVACY_URL))
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .margin({ top: 14 })
         Text($r('app.string.done'))
           .fontSize(16)
           .fontColor($r('app.color.accent'))
@@ -1773,6 +1809,11 @@ export struct SettingsPage {
     }
     .width('100%')
     .height('100%')
+  }
+
+  private openLegalUrl(url: string): void {
+    this.isAboutDialogVisible = false;
+    this.onOpenUrl(url);
   }
 
   private async copyIcpNumber(): Promise<void> {

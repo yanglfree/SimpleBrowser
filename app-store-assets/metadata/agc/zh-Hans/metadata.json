@@ -4,17 +4,18 @@
   "app_id": "6917615697859663256",
   "bundle_name": "com.youdroid.browser",
   "draft_id": "v2033684509534193536",
-  "source_version": "1.0.1",
-  "store_binary_version": null,
+  "source_version": "1.1.0",
+  "store_binary_version": "1.0.3",
   "locale": "zh-Hans",
   "app_information": {
     "官网": "https://browser.youdroid.top/",
     "客服邮箱": "youdroid2048@gmail.com"
   },
   "version_information": {
-    "应用介绍": "卓阅浏览器是一款为 HarmonyOS 打造的网页浏览与阅读工具。打开链接、专注阅读，把值得留下的内容整理为自己的本地资料。\n\n【少一点干扰，多一点阅读】\n支持广告与追踪拦截、站点例外和阅读模式。按自己的习惯调整字号、行距与阅读底色，让注意力回到正文。实际拦截与正文提取效果会因网站而异。\n\n【链接怎么打开，由你决定】\n接收其他应用分享的网页链接，选择清洁打开、私密打开或阅读后关闭；需要留存时，可使用 Pro 保存文章。常用网站快捷入口、书签、多标签和页面查找，让日常浏览更顺手。\n\n【隐私设置，自己掌握】\n基础浏览无需注册账号。浏览历史、收藏和设置默认保存在本机；无痕标签页不写入浏览历史和恢复会话。支持清理浏览数据、管理站点权限与拦截例外。无痕模式并不意味着对网站或网络服务匿名。\n\n【把网页变成阅读资料】\n卓阅 Pro 提供离线文章库、全文搜索、主题整理、笔记与高亮批注，并支持 Markdown 和 HTML 导出。正文与阅读位置保存在本机，便于继续阅读和回顾。请仅保存、导出有权使用的内容，并为重要资料保留备份。\n\n【从手机到大屏】\n界面随手机、平板和二合一设备的窗口尺寸调整，支持多窗口与大屏侧栏，让浏览、阅读和整理各得其所。\n\n【功能与付费说明】\n基础浏览、标签页、阅读模式及基础拦截功能免费使用。离线文章库及搜索、批注、主题、导出等进阶能力需要购买卓阅 Pro。具体方案与价格以应用内及 AppGallery 支付页面为准；月度、年度方案为自动续费订阅，可通过系统订阅管理取消。购买、恢复及权益验证需要网络连接。\n\n隐私政策：https://browser.youdroid.top/privacy.html\n用户协议：https://browser.youdroid.top/terms.html\n联系支持：youdroid2048@gmail.com",
+    "应用介绍": "卓阅浏览器是一款为 HarmonyOS 打造的网页浏览与阅读工具。打开链接、专注阅读，把值得留下的内容整理为自己的本地资料。\n\n【少一点干扰，多一点阅读】\n支持广告与追踪拦截、站点例外和阅读模式。按自己的习惯调整字号、行距与阅读底色，让注意力回到正文。实际拦截与正文提取效果会因网站而异。\n\n【链接怎么打开，由你决定】\n接收其他应用分享的网页链接，选择清洁打开、私密打开或阅读后关闭；需要留存时，可使用 Pro 保存文章。常用网站快捷入口、书签、多标签和页面查找，让日常浏览更顺手。\n\n【隐私设置，自己掌握】\n基础浏览无需注册账号。浏览历史、收藏和设置默认保存在本机；无痕标签页不写入浏览历史、恢复会话与云端同步。支持清理浏览数据、管理站点权限与拦截例外，并可随时在设置中查阅用户协议与隐私政策。无痕模式并不意味着对网站或网络服务匿名。\n\n【可选的跨端云同步】\n登录完全可选。需要多设备接力时，可在账号中心安全同步书签与文件夹、跨平台通用设置、站点控制规则及非私密标签页；开通 Pro 后还可按需同步离线文章元数据与批注。支持随时在账号中心永久注销并清除云端账号与同步数据。\n\n【把网页变成阅读资料】\n卓阅 Pro 提供离线文章库、全文搜索、主题整理、笔记与高亮批注，并支持 Markdown 和 HTML 导出。正文与阅读位置保存在本机，便于继续阅读和回顾。请仅保存、导出有权使用的内容，并为重要资料保留备份。\n\n【从手机到大屏与 PC】\n界面随手机、平板和鸿蒙 PC/二合一设备的窗口尺寸自适应，支持桌面标签栏、书签栏、地址栏内联编辑、右键菜单、滚轮缩放、18 组快捷键、多窗口与大屏侧栏。\n\n【功能与付费说明】\n基础浏览、标签页、阅读模式、基础拦截及书签/设置同步免费使用。离线文章库及搜索、批注、主题、导出与离线文章同步需要购买卓阅 Pro。具体方案与价格以应用内及 AppGallery 支付页面为准；月度、年度方案为自动续费订阅，可通过系统订阅管理取消。购买、恢复及权益验证需要网络连接。\n\n隐私政策：https://browser.youdroid.top/privacy.html\n用户协议：https://browser.youdroid.top/terms.html\n联系支持：youdroid2048@gmail.com",
     "应用一句话简介（小编推荐）": "少一点干扰，多一点阅读",
-    "备注": "基础浏览和阅读模式无需注册账号。打开网页后可从菜单进入阅读模式；其他应用分享链接至卓阅，可选择清洁打开、私密打开或阅读后关闭。离线文章库、搜索、批注、主题与导出需要卓阅 Pro，可从设置中的会员中心查看方案和恢复购买。请使用华为审核测试环境验证内购；本次仅完善元数据，尚未关联发布软件包。",
+    "版本更新说明": "1. 全面适配 HarmonyOS PC（2in1）：新增桌面书签栏、地址栏内联编辑与下拉建议、鼠标右键菜单、Ctrl+滚轮缩放与 18 组桌面快捷键。\n2. 新增可选的跨端账号与云同步（支持书签/文件夹、通用设置、站点控制与跨设备标签页，Pro 支持离线文章同步），核心浏览无需登录，支持随时永久注销账号。\n3. 优化网页兼容性与稳定性：修复弹窗/新窗口、JS 对话框、全屏视频、TLS/网络错误分类及广告拦截误伤合法弹窗等问题。\n4. 完善隐私合规透明披露：更新隐私政策与用户协议文案，在设置与关于页面补齐协议直达入口及匿名统计开关说明。\n5. 优化账号中心在平板与 PC 宽屏下的居中排版体验。",
+    "备注": "基础浏览和阅读模式无需注册账号。打开网页后可从菜单进入阅读模式；其他应用分享链接至卓阅，可选择清洁打开、私密打开或阅读后关闭。账号与云同步完全可选，可在设置→账号与云同步中查看并支持随时永久注销账号。离线文章库、搜索、批注、主题与导出需要卓阅 Pro，可从设置中的会员中心查看方案和恢复购买。请使用华为审核测试环境验证内购。",
     "会员收费": true,
     "AI生成合成服务": "不涉及",
     "隐私管理方式": "自定义隐私政策",
@@ -22,8 +23,8 @@
     "用户协议": "https://browser.youdroid.top/terms.html"
   },
   "images": {
-    "device": "手机",
-    "orientation": "竖向截图",
+    "device": "手机 / 平板 / PC(2in1)",
+    "orientation": "竖向截图（手机）/ 横向截图（平板、PC）",
     "files": [
       "app-store-assets/generated/harmony-agc-phone/zh-Hans/01.png",
       "app-store-assets/generated/harmony-agc-phone/zh-Hans/02.png",
@@ -42,13 +43,11 @@
     "已选出境声明"
   ],
   "blocked": [
-    "ASC: no iOS project or verified store record",
-    "Current-version tablet and PC/2in1 screenshots",
-    "Release binary association",
-    "Age rating questionnaire",
-    "Privacy data labels",
-    "Filing and copyright documents",
-    "Verified review contact phone and verification code",
-    "Cyclar tracking authentication"
+    "Huawei Account Kit OAuth client_id missing from ohos/entry/src/main/module.json5",
+    "Developer Center certificate fingerprint registration (active debug + release certs) for Account Kit",
+    "Optional: set HUAWEI_CLIENT_ID secret in cloudflare/auth-service for strict idToken audience check",
+    "Fresh 1.1.0 real-device QA pass (Phone / Tablet / 2in1)",
+    "Release 1.1.0 (1000027) app_gallery .app build and manual Developer Center submission",
+    "Update store privacy labels to declare optional cloud sync and opt-in trending.youdroid.top diagnostics"
   ]
 }

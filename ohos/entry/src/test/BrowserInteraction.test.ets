@@ -44,6 +44,8 @@ import {
   normalizeUrlInput,
   urlHash
 } from '../main/ets/utils/UrlUtils';
+import { LegalSection, PRIVACY_SECTIONS, TERMS_SECTIONS } from '../main/ets/components/PrivacyConsentDialog';
+import { ACCOUNT_CENTER_MAX_WIDTH } from '../main/ets/components/AccountCenterSheet';
 
 export default function browserInteractionTest(): void {
   describe('Browser surface interactions', (): void => {
@@ -177,6 +179,35 @@ export default function browserInteractionTest(): void {
       expect(OMNIBOX_ENTER_KEY_TYPE).assertEqual(EnterKeyType.Go);
       expect(resolveSubmittedOmniboxText('google.com', 'google.co')).assertEqual('google.com');
       expect(resolveSubmittedOmniboxText('', 'google.com')).assertEqual('google.com');
+    });
+
+    it('keeps in-app privacy disclosures aligned with telemetry and cloud sync', 0, (): void => {
+      const privacyText: string = PRIVACY_SECTIONS
+        .map((section: LegalSection): string => `${section.title}\n${section.body}`)
+        .join('\n');
+      expect(privacyText.includes('trending.youdroid.top')).assertTrue();
+      expect(privacyText.includes('Cloudflare D1 / R2')).assertTrue();
+      expect(privacyText.includes('DELETE /api/auth/account')).assertTrue();
+      expect(privacyText.includes('install_id')).assertTrue();
+      expect(privacyText.includes('user_id')).assertTrue();
+      expect(privacyText.includes('不会由卓阅上传到服务器')).assertFalse();
+    });
+
+    it('discloses optional cloud sync in in-app terms', 0, (): void => {
+      const termsText: string = TERMS_SECTIONS
+        .map((section: LegalSection): string => `${section.title}\n${section.body}`)
+        .join('\n');
+      expect(termsText.includes('云同步')).assertTrue();
+    });
+
+    it('matches privacy policy and user agreement entries in settings search', 0, (): void => {
+      expect(matchesSettingsSearch('隐私政策', '隐私政策 隐私协议 个人信息 权限 统计', '隐私政策')).assertTrue();
+      expect(matchesSettingsSearch('隐私政策', '隐私政策 隐私协议 个人信息 权限 统计', '个人信息')).assertTrue();
+      expect(matchesSettingsSearch('用户协议', '用户协议 服务条款 协议 条款', '用户协议')).assertTrue();
+    });
+
+    it('bounds AccountCenterSheet width on wide tablet and 2in1 screens', 0, (): void => {
+      expect(ACCOUNT_CENTER_MAX_WIDTH).assertEqual(560);
     });
   });
 }

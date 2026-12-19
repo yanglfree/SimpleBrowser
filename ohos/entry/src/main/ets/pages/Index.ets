@@ -2126,6 +2126,11 @@ struct Index {
         onSetDefaultBrowser: (): void => { void this.setDefaultBrowser(); },
         onOpenPro: (): void => { this.sheet = Overlay.ProPaywall; },
         onOpenAccount: (): void => { this.sheet = Overlay.AccountCenter; },
+        onOpenUrl: (url: string): void => {
+          this.settingsInitialPicker = PickerKind.None;
+          this.sheet = Overlay.None;
+          this.navigateTo(url);
+        },
         onBack: (): void => {
           this.settingsInitialPicker = PickerKind.None;
           this.sheet = Overlay.None;
@@ -2143,6 +2148,7 @@ struct Index {
     } else if (this.sheet === Overlay.AccountCenter) {
       AccountCenterSheet({
         topInset: this.topInset,
+        isWide: this.usesWideChrome(),
         isPro: this.isPro,
         remoteDeviceTabs: this.remoteDeviceTabs,
         onSyncNow: async (): Promise<boolean> => await this.runCloudSync(),
