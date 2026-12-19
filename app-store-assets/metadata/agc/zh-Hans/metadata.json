@@ -44,7 +44,6 @@
   ],
   "blocked": [
     "Huawei Account Kit OAuth client_id missing from ohos/entry/src/main/module.json5",
-    "Developer Center certificate fingerprint registration (active debug + release certs) for Account Kit",
     "Optional: set HUAWEI_CLIENT_ID secret in cloudflare/auth-service for strict idToken audience check",
     "Fresh 1.1.0 real-device QA pass (Phone / Tablet / 2in1)",
     "Release 1.1.0 (1000027) app_gallery .app build and manual Developer Center submission",
