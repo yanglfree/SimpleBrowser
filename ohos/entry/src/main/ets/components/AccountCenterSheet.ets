@@ -69,6 +69,7 @@ export struct AccountCenterSheet {
       .width('100%')
       .constraintSize({ maxWidth: this.isWide ? ACCOUNT_CENTER_MAX_WIDTH : '100%' })
       .layoutWeight(1)
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
     }
     .width('100%')

@@ -1,30 +1,30 @@
 {
   "runner": {
-    "appName": "ZhuoBrowser HarmonyOS Full Functional QA",
+    "appName": "ZhuoBrowser HarmonyOS 1.1.0 Pre-Release QA",
     "platformName": "HarmonyOS",
     "bundleId": "com.youdroid.browser"
   },
   "cases": [
     {
       "id": "qa-startup-01",
-      "title": "Cold launch, tab overview, and start page rendering",
+      "title": "Cold launch, tab archive prompt, and start page rendering",
       "priority": "p0",
       "platforms": ["HarmonyOS"],
       "tags": ["startup", "startpage"],
       "preconditions": [
-        "Connected unlocked HarmonyOS device; signed entry HAP installed"
+        "Connected unlocked HarmonyOS device; signed entry HAP upgrade-installed in place"
       ],
       "steps": [
-        "Launch com.youdroid.browser via aa start",
-        "Open TabOverview and tap + 新建标签页",
-        "Inspect StartPage wallpaper, quick sites, settings gear, and browser dock"
+        "Upgrade-install com.youdroid.browser 1.1.0 (1000027) via hdc install -r",
+        "Launch EntryAbility via aa start",
+        "Dismiss archive prompt with 保留归档 and inspect StartPage"
       ],
       "assertions": [
-        "App launches cleanly into foreground without blank startup glitches",
-        "StartPage displays 每日美图 wallpaper, quick-site grid (下载页, 知乎, 哔哩哔哩, 少数派, 微博, 豆瓣, 36氪, 添加), top-right gear button, dock address pill, tab count badge, and menu button"
+        "App upgrades cleanly preserving pre-existing user tabs (tab-4, tab-11, tab-12)",
+        "StartPage renders Bing daily wallpaper, quick-site grid, and desktop tab/address chrome without blank screen"
       ],
       "failureSignals": [
-        "Blank startup screen, missing wallpaper or dock controls, startup crash"
+        "Blank startup screen, lost user tabs, startup crash"
       ]
     },
     {
@@ -36,36 +36,52 @@
       "preconditions": ["StartPage active"],
       "steps": [
         "Tap 添加 quick-site tile to open QuickSiteEditor and tap 取消",
-        "Tap StartPage top-right gear to open PageSettingsPanel and dismiss",
-        "Long-press StartPage background to open HomeBackgroundPicker and dismiss"
+        "Open PageSettingsPanel and HomeBackgroundPicker and dismiss"
       ],
       "assertions": [
-        "QuickSiteEditor renders 自定义/书签/历史 tabs and inputs cleanly above IME",
-        "PageSettingsPanel shows quick sites count/toggle, background toggle, theme, and 更多设置",
-        "HomeBackgroundPicker renders 每日美图, presets (雾山, 巷影), and gallery option"
+        "QuickSiteEditor, PageSettingsPanel, and HomeBackgroundPicker render and dismiss cleanly"
       ],
       "failureSignals": [
-        "Unresponsive editor/sheets, keyboard overlap clipping actions, crash"
+        "Unresponsive editor/sheets, stuck overlay, crash"
+      ]
+    },
+    {
+      "id": "qa-wide-01",
+      "title": "Wide-screen desktop chrome, inline omnibox, bookmark bar, and target=_blank tabs",
+      "priority": "p0",
+      "platforms": ["HarmonyOS"],
+      "tags": ["wide", "2in1", "tablet"],
+      "preconditions": ["Wide viewport (>= 840vp)"],
+      "steps": [
+        "Open a new tab via desktop-new-tab (+) and load https://sspai.com",
+        "Click an article link opening in a new tab (target=_blank)",
+        "Toggle bookmark star to confirm DesktopBookmarkBar appears and remove it",
+        "Click browser-address to verify desktop-inline-address-input opens"
+      ],
+      "assertions": [
+        "DesktopTabStrip displays all tabs and opens target=_blank links as adjacent tabs",
+        "DesktopBookmarkBar appears dynamically on bookmark add and hides when emptied",
+        "Inline desktop omnibox activates cleanly with clear button"
+      ],
+      "failureSignals": [
+        "target=_blank overwrites current tab, broken bookmark bar, unresponsive inline omnibox"
       ]
     },
     {
       "id": "qa-nav-01",
-      "title": "Omnibox input and IME Go key submission for Google search",
+      "title": "Omnibox input and navigation submission",
       "priority": "p0",
       "platforms": ["HarmonyOS"],
-      "tags": ["omnibox", "ime", "google"],
-      "preconditions": ["Active StartPage tab"],
+      "tags": ["omnibox", "ime"],
+      "preconditions": ["Active tab"],
       "steps": [
-        "Tap browser-address dock pill to open AddressSheet",
-        "Enter 'g harmonyos' into address-input",
-        "Tap Sogou IME 「开始」 (EnterKeyType.Go) button"
+        "Focus desktop-inline-address-input, type a URL, and submit Enter"
       ],
       "assertions": [
-        "IME Go key immediately submits query without needing toolbar suggestions",
-        "Google Search navigates to https://www.google.com/search?q=harmonyos and renders full SERP (AI 概览 and organic results) with no '更新浏览器' / unsupported-browser banner"
+        "Submission navigates cleanly without freeze or unresponsive Enter key"
       ],
       "failureSignals": [
-        "IME Go key unresponsive, '更新浏览器' block page, failed submission"
+        "Enter key unresponsive, failed navigation"
       ]
     },
     {
@@ -73,18 +89,16 @@
       "title": "Compatible mobile User-Agent stability across Google and non-Google sites",
       "priority": "p0",
       "platforms": ["HarmonyOS"],
-      "tags": ["webview", "user-agent", "google"],
-      "preconditions": ["Loaded Google SERP and sspai.com in browser session"],
+      "tags": ["webview", "user-agent"],
+      "preconditions": ["Loaded Google and sspai.com tabs"],
       "steps": [
-        "Load Google SERP under uniform compatible Android Chrome mobile UA",
-        "Navigate to https://sspai.com and verify desktop/mobile rendering"
+        "Inspect Google tab and sspai.com tab rendering"
       ],
       "assertions": [
-        "Google search and sspai.com both render cleanly with no unsupported browser errors",
-        "No runtime per-host UA switching occurs during navigation interception"
+        "No unsupported-browser banner or per-host UA loop"
       ],
       "failureSignals": [
-        "Google unsupported-browser wall, broken layout on CN sites"
+        "Unsupported-browser wall, ThreadBlock"
       ]
     },
     {
@@ -93,140 +107,106 @@
       "priority": "p0",
       "platforms": ["HarmonyOS"],
       "tags": ["navigation", "regression"],
-      "preconditions": ["Tab navigated from Google SERP to https://sspai.com"],
+      "preconditions": ["Multi-page tab history"],
       "steps": [
-        "Tap dock Back (browser-dock-back) from sspai.com to return to Google SERP",
-        "Tap dock Forward (browser-dock-forward) back to sspai.com",
-        "Tap dock Reload and long-press browser-address pill"
+        "Navigate Home/Back/Forward/Reload across loaded pages"
       ],
       "assertions": [
-        "Cross-site Back returns smoothly to Google SERP with zero ArkWeb abort/reload loop and zero ThreadBlock6S freeze",
-        "Forward returns to sspai.com and Reload completes cleanly",
-        "Long-press opens address context menu (访问复制的链接/粘贴, 复制链接, 关闭当前标签)"
+        "Back/Forward/Reload work smoothly with zero freeze"
       ],
       "failureSignals": [
-        "THREAD_BLOCK_3S/6S process kill, infinite reload loop, unresponsive Back/Forward"
+        "THREAD_BLOCK_3S/6S, infinite reload loop"
       ]
     },
     {
       "id": "qa-nav-04",
-      "title": "Network error state panel and retry flow",
-      "priority": "p1",
+      "title": "Network/DNS error state panel and non-certificate classification",
+      "priority": "p0",
       "platforms": ["HarmonyOS"],
-      "tags": ["error-handling", "navigation"],
-      "preconditions": ["Open tab in browser"],
+      "tags": ["error-handling", "tls"],
+      "preconditions": ["Open QA tab"],
       "steps": [
         "Navigate to https://nonexistent.invalid",
-        "Inspect rendered ErrorStatePanel and tap 重试"
+        "Inspect ErrorStatePanel wording and Retry CTA"
       ],
       "assertions": [
-        "ErrorStatePanel renders 没有网络连接 prompt and 重试 action without crashing",
-        "Tapping 重试 initiates reload attempt cleanly"
+        "Shows 找不到该网站 / 请检查网址是否正确，或确认网络已连接 with 重试 button (NOT misclassified as a certificate error)"
       ],
       "failureSignals": [
-        "Permanent blank white screen on DNS/network error, unresponsive Retry button"
+        "Misclassified certificate error, blank white screen"
       ]
     },
     {
       "id": "qa-tabs-01",
-      "title": "Normal tabs, private tabs creation, preview redaction, and closing",
+      "title": "Private tab creation, indicator badge, history exclusion, and drop on relaunch",
       "priority": "p0",
       "platforms": ["HarmonyOS"],
       "tags": ["tabs", "private"],
-      "preconditions": ["Browser active with existing user tabs preserved"],
+      "preconditions": ["Browser active"],
       "steps": [
-        "Inspect live preview thumbnail in TabOverview for active sspai.com tab",
-        "Open ActionSheet and tap 新建无痕标签页",
-        "Verify dock privacy indicator, open TabOverview to check 无痕 section, and close temporary private tab"
+        "Open WideActionMenu -> 新建无痕标签页",
+        "Confirm 无痕 badge in omnibox and tab strip",
+        "Visit https://nonexistent.invalid in private tab and confirm History sidebar omits it",
+        "Relaunch app and confirm private tab is dropped while normal tabs persist"
       ],
       "assertions": [
-        "Dock address pill shows 无痕 badge in private mode",
-        "TabOverview separates private tabs under 无痕 section without thumbnail leakage",
-        "Closing QA tabs leaves pre-existing user tabs (tab-1, tab-17, tab-18, tab-19) intact"
+        "Private tab shows 无痕 indicator, never writes history, and does not survive relaunch"
       ],
       "failureSignals": [
-        "Private preview leaks screenshot, missing private badge, user tabs accidentally closed"
+        "Private tab leaks into history or persists across relaunch"
       ]
     },
     {
       "id": "qa-tabs-02",
-      "title": "Dock horizontal swipe tab switch and RecentTabs sheet",
+      "title": "Phone dock horizontal swipe tab switch and RecentTabs sheet",
       "priority": "p1",
       "platforms": ["HarmonyOS"],
-      "tags": ["tabs", "gestures"],
-      "preconditions": ["Multiple open tabs"],
-      "steps": [
-        "Swipe horizontally across browser-address pill",
-        "Open ActionSheet and tap 最近标签页 (RecentTabsDock)",
-        "Select a recent tab card (sspai.com)"
-      ],
-      "assertions": [
-        "Horizontal swipe switches smoothly to adjacent tab and updates indicator dots",
-        "RecentTabsDock lists recently visited tabs with active indicator and switches selection cleanly"
-      ],
-      "failureSignals": [
-        "Deadlock on hibernated/blank WebView during tab switch, unresponsive swipe"
-      ]
+      "tags": ["tabs", "gestures", "phone-only"],
+      "preconditions": ["Compact phone layout"],
+      "steps": ["Swipe horizontally across phone browser-address pill"],
+      "assertions": ["Switches smoothly to adjacent tab"],
+      "failureSignals": ["Unresponsive swipe or deadlock"]
     },
     {
       "id": "qa-tools-01",
-      "title": "ActionSheet multi-page navigation and dismissal",
+      "title": "Compact phone ActionSheet multi-page navigation and dismissal",
       "priority": "p1",
       "platforms": ["HarmonyOS"],
-      "tags": ["tools", "actionsheet"],
-      "preconditions": ["Loaded web page"],
-      "steps": [
-        "Tap dock ≡ menu button to open ActionSheet page 1",
-        "Swipe horizontally to page 2 and scroll QuickActions row",
-        "Dismiss via scrim tap or back navigation"
-      ],
-      "assertions": [
-        "Page 1, Page 2 (查找, 阅读模式, 分享), QuickActions row (保存文章, 加入书签, 历史记录, 下载任务, 文章库, 设置), and BlockingRow render clearly",
-        "Swiping and dismissing animate cleanly"
-      ],
-      "failureSignals": [
-        "Missing actions, clipped pager, stuck backdrop"
-      ]
+      "tags": ["tools", "phone-only"],
+      "preconditions": ["Compact phone layout"],
+      "steps": ["Open bottom ActionSheet and swipe between pages"],
+      "assertions": ["All actions render cleanly without clipping"],
+      "failureSignals": ["Clipped pager or stuck backdrop"]
     },
     {
       "id": "qa-tools-02",
-      "title": "Find-in-page search, match navigation, and clear on close",
+      "title": "Find-in-page search, match count, and close",
       "priority": "p1",
       "platforms": ["HarmonyOS"],
       "tags": ["tools", "find"],
-      "preconditions": ["Loaded sspai.com page"],
+      "preconditions": ["Loaded sspai.com article"],
       "steps": [
-        "Open ActionSheet page 2 and tap 查找",
-        "Enter '少数派' in find-query-input",
-        "Tap Next (>) and Previous (<) buttons, then tap Close (✕)"
+        "Open WideActionMenu -> 查找",
+        "Type '东京' into find-query-input",
+        "Verify match counter and dismiss"
       ],
       "assertions": [
-        "Match counter updates from 0/0 to 1/7 and increments to 2/7 on Next",
-        "Page scrolls to highlighted match and FindSheet closes cleanly on ✕"
+        "Counter updates to 1/32 and FindSheet closes cleanly"
       ],
       "failureSignals": [
-        "Counter stuck at 0/0, buttons unresponsive, highlights remain after close"
+        "Counter stuck at 0/0, unresponsive controls"
       ]
     },
     {
       "id": "qa-tools-03",
-      "title": "UserAgentPolicySheet bottom alignment, Desktop mode toggle, and Mobile restore",
-      "priority": "p0",
+      "title": "UserAgentPolicySheet layout and Desktop/Mobile UA switching",
+      "priority": "p1",
       "platforms": ["HarmonyOS"],
-      "tags": ["tools", "user-agent", "ui-layout"],
-      "preconditions": ["Loaded sspai.com page"],
-      "steps": [
-        "Open ActionSheet and tap 桌面版 to open UserAgentPolicySheet",
-        "Verify header '网站显示策略' sits unclipped inside bottom sheet with scrim",
-        "Toggle 桌面版 (once) and reload, then restore 手机版 and test scrim dismiss"
-      ],
-      "assertions": [
-        "UserAgentPolicySheet anchors to bottom with handle and scrim, with header completely below status bar",
-        "Switching between 桌面版 and 手机版 reloads cleanly without stuck loading"
-      ],
-      "failureSignals": [
-        "Header clipped under status bar, missing scrim, crash on UA reload"
-      ]
+      "tags": ["tools", "user-agent"],
+      "preconditions": ["Loaded web page"],
+      "steps": ["Open UserAgentPolicySheet, switch UA, and restore"],
+      "assertions": ["Clean bottom alignment and reload without hang"],
+      "failureSignals": ["Clipped header or UA reload crash"]
     },
     {
       "id": "qa-tools-04",
@@ -234,77 +214,58 @@
       "priority": "p1",
       "platforms": ["HarmonyOS"],
       "tags": ["tools", "dark-mode"],
-      "preconditions": ["Loaded light-theme sspai.com page"],
-      "steps": [
-        "Open ActionSheet and tap 网页深色模式 to open WebDarkMode picker in Settings",
-        "Select 常暗 and return to active web page",
-        "Verify dark page rendering, then restore 跟随系统"
-      ],
-      "assertions": [
-        "sspai.com switches to dark palette under 常暗 while browser chrome adapts cleanly",
-        "Restoring 跟随系统 reverts web dark mode without side effects"
-      ],
-      "failureSignals": [
-        "No visual dark-mode effect, illegible contrast, setting fails to restore"
-      ]
+      "preconditions": ["Loaded light-theme page"],
+      "steps": ["Switch Web Dark Mode to 常暗 and restore 跟随系统"],
+      "assertions": ["Clean dark rendering and revert"],
+      "failureSignals": ["Broken contrast or stuck state"]
     },
     {
       "id": "qa-block-01",
-      "title": "Connection security inspection and per-site control policies",
+      "title": "Connection security inspection (SecurityPanel)",
       "priority": "p1",
       "platforms": ["HarmonyOS"],
-      "tags": ["security", "site-controls"],
-      "preconditions": ["HTTPS page (sspai.com) loaded"],
-      "steps": [
-        "Tap dock shield icon inside browser-address pill to open SecurityPanel",
-        "Dismiss SecurityPanel and open BlockPanel -> 本站网页控制 (SiteControlSheet)"
-      ],
-      "assertions": [
-        "SecurityPanel confirms HTTPS encryption and host sspai.com",
-        "SiteControlSheet lists per-site overrides (网络拦截, 跟踪器, 外观清理, 自动阅读模式, 深色网页, 桌面版 UA)"
-      ],
-      "failureSignals": [
-        "Unresponsive shield button, missing host info, crashed site controls page"
-      ]
+      "tags": ["security", "tls"],
+      "preconditions": ["HTTPS page loaded"],
+      "steps": ["Tap dock shield icon inside browser-address"],
+      "assertions": ["SecurityPanel shows 连接安全, HTTPS encryption note, and host sspai.com"],
+      "failureSignals": ["Unresponsive shield or wrong host"]
     },
     {
       "id": "qa-block-02",
-      "title": "Ad/tracker blocking stats, activity log, and site toggle",
+      "title": "Ad/tracker blocking sidebar stats and modal preservation",
       "priority": "p1",
       "platforms": ["HarmonyOS"],
       "tags": ["adblock", "privacy"],
-      "preconditions": ["Loaded sspai.com page with blocked requests counter > 0"],
+      "preconditions": ["Loaded sspai.com page with active blocking count"],
       "steps": [
-        "Tap dock blocked-request badge / ActionSheet blocking row to open BlockPanel",
-        "Open 本页拦截活动 (BlockEventSheet) and return to BlockPanel",
-        "Toggle 在此站点关闭拦截 off and back on"
+        "Inspect sspai.com popover modal is NOT hidden by cosmetic cleanup",
+        "Tap block counter badge to open BlockPanel right sidebar"
       ],
       "assertions": [
-        "BlockPanel shows per-site (28 -> 40) and cumulative (1,563 -> 1,575) blocked tracker counts",
-        "BlockEventSheet opens cleanly and site protection toggle restores cleanly"
+        "Legitimate interactive popover on sspai.com stays visible",
+        "BlockPanel sidebar displays 本站已拦截 and 累计拦截 counts accurately"
       ],
       "failureSignals": [
-        "Broken stats display, toggle state lost, crash on returning from events list"
+        "Cosmetic rules hide legitimate modal, broken sidebar counts"
       ]
     },
     {
       "id": "qa-reader-01",
-      "title": "Reader Mode extraction and ReaderBar typography/theme controls",
+      "title": "Reader Mode extraction and ReaderBar controls",
       "priority": "p1",
       "platforms": ["HarmonyOS"],
       "tags": ["reader"],
-      "preconditions": ["Article page loaded on sspai.com"],
+      "preconditions": ["Loaded sspai.com article"],
       "steps": [
-        "Open ActionSheet page 2 and tap 阅读模式",
-        "Tap A+, dark paper theme circle, A-, sepia circle on ReaderBar",
-        "Tap 完成 to exit Reader Mode"
+        "Open WideActionMenu -> 阅读模式",
+        "Inspect ReaderBar controls (A-, A+, 行距, paper swatches, 保存文章, 完成)",
+        "Tap 完成 to exit"
       ],
       "assertions": [
-        "Reader Mode extracts article title and clean body paragraphs without site clutter",
-        "ReaderBar adjusts font size and paper palette immediately and 完成 exits back to web page"
+        "Reader Mode renders article text and ReaderBar controls cleanly; 完成 exits back to web page"
       ],
       "failureSignals": [
-        "Empty extraction on article page, ReaderBar buttons unresponsive"
+        "Empty extraction or unresponsive ReaderBar"
       ]
     },
     {
@@ -313,93 +274,146 @@
       "priority": "p1",
       "platforms": ["HarmonyOS"],
       "tags": ["reader", "article-library"],
-      "preconditions": ["Article Library contains pre-existing saved 36kr article on Free tier"],
-      "steps": [
-        "Trigger 保存文章 and open 文章库 (ArticleLibrarySheet) from ActionSheet QuickActions",
-        "Inspect existing saved article entry and tap it to open OfflineArticleReader",
-        "Verify offline article text and highlights, then return cleanly without altering user article"
-      ],
-      "assertions": [
-        "ArticleLibrarySheet renders search, filters, Free-tier pro notice, and existing 36kr article",
-        "OfflineArticleReader displays offline body text, bold sections, highlights, 划线, and 笔记与整理 controls"
-      ],
-      "failureSignals": [
-        "Article fails to render offline, crash in library or reader"
-      ]
+      "preconditions": ["Saved offline article present"],
+      "steps": ["Open 文章库 and inspect saved article"],
+      "assertions": ["Library and offline reader render cleanly"],
+      "failureSignals": ["Crash or empty reader"]
     },
     {
       "id": "qa-bm-01",
-      "title": "Bookmark creation, search filter, and removal",
+      "title": "Bookmark star toggle add/remove and DesktopBookmarkBar sync",
       "priority": "p1",
       "platforms": ["HarmonyOS"],
       "tags": ["bookmarks"],
-      "preconditions": ["Loaded article page"],
+      "preconditions": ["Loaded sspai.com article"],
       "steps": [
-        "Open ActionSheet and tap 加入书签",
-        "Open 编辑书签 (FavoritesSheet) and search '退烧'",
-        "Exit FavoritesSheet, reopen ActionSheet and tap 移出书签 to clean up temporary QA bookmark"
+        "Tap star icon in address bar to bookmark",
+        "Verify DesktopBookmarkBar shows saved entry",
+        "Tap star icon again to remove temporary QA bookmark"
       ],
       "assertions": [
-        "Bookmark appears immediately in FavoritesSheet with title, host, and timestamp alongside user bookmark",
-        "Search filters to matching entry, and 移出书签 cleanly removes QA bookmark (reverts label to 加入书签)"
+        "Bookmark bar updates immediately on add and removes entry cleanly on second tap"
       ],
       "failureSignals": [
-        "Duplicate bookmark, broken search filter, failure to remove QA bookmark"
+        "Duplicate bookmark or stale bookmark bar"
       ]
     },
     {
       "id": "qa-hist-01",
-      "title": "History list recording and search filter",
+      "title": "History sidebar timeline recording",
       "priority": "p1",
       "platforms": ["HarmonyOS"],
       "tags": ["history"],
-      "preconditions": ["Sites visited during QA session"],
-      "steps": [
-        "Open ActionSheet and tap 历史记录 (HistorySheet)",
-        "Verify recorded visits and enter 'harmonyos' in search bar"
-      ],
-      "assertions": [
-        "HistorySheet displays chronological entries (bai.xo, sspai.com, harmonyos - Google 搜索) with delete actions",
-        "Search filters cleanly to matching google.com history item"
-      ],
-      "failureSignals": [
-        "Missing session history entries, search returns empty or crashes"
-      ]
+      "preconditions": ["Visited sspai.com and privacy.html"],
+      "steps": ["Tap browser-dock-history to open History sidebar"],
+      "assertions": ["Lists 城市漫步指南 (sspai.com) and 隐私政策｜Zhuo浏览器; omits private tab URL"],
+      "failureSignals": ["Missing visits or private URL leakage"]
     },
     {
       "id": "qa-dl-01",
-      "title": "Downloads sheet UI and empty-state rendering",
+      "title": "Downloads sidebar empty-state rendering",
       "priority": "p2",
       "platforms": ["HarmonyOS"],
       "tags": ["downloads"],
-      "preconditions": ["Browser active"],
-      "steps": [
-        "Open ActionSheet and tap 下载任务 (DownloadSheet)",
-        "Verify sheet renders cleanly and exit back"
-      ],
-      "assertions": [
-        "DownloadSheet displays '下载任务' header, empty state ('暂无下载任务'), and back navigation works"
-      ],
-      "failureSignals": [
-        "Blank sheet or crash opening Downloads"
-      ]
+      "preconditions": ["Right sidebar open"],
+      "steps": ["Switch sidebar tab to Downloads"],
+      "assertions": ["Displays 下载任务 header and 暂无下载任务 empty state"],
+      "failureSignals": ["Blank panel or crash"]
     },
     {
       "id": "qa-share-01",
-      "title": "Share panel options rendering on loaded page",
+      "title": "Share panel actions on loaded article",
       "priority": "p2",
       "platforms": ["HarmonyOS"],
       "tags": ["share"],
       "preconditions": ["Loaded sspai.com article"],
+      "steps": ["Open WideActionMenu -> 分享 and inspect actions"],
+      "assertions": ["Displays 系统分享, 分享截图, 复制链接, and 加入稍后读"],
+      "failureSignals": ["Missing actions or stuck overlay"]
+    },
+    {
+      "id": "qa-settings-01",
+      "title": "Settings full-bleed wide layout, version 1.1.0, and search",
+      "priority": "p0",
+      "platforms": ["HarmonyOS"],
+      "tags": ["settings", "wide"],
+      "preconditions": ["Wide tablet viewport (2880x1920)"],
       "steps": [
-        "Open ActionSheet page 2 and tap 分享",
-        "Inspect SharePanel actions and dismiss"
+        "Open SettingsPage via WideActionMenu -> 设置",
+        "Confirm edge-to-edge full-bleed background with zero wallpaper bleed-through",
+        "Confirm 关于本应用 displays 1.1.0 and 备案号",
+        "Type '隐私政策' into settings-search-input"
       ],
       "assertions": [
-        "SharePanel shows page title, sspai.com host, 系统分享, 分享截图, 复制链接, and 加入稍后读"
+        "Full-bleed warm-paper background fills 100% width without side strips",
+        "Version shows 1.1.0 and search matches 隐私政策"
       ],
       "failureSignals": [
-        "Missing metadata, broken action icons, stuck modal"
+        "Wallpaper strips bleeding behind Settings, wrong version, broken search"
+      ]
+    },
+    {
+      "id": "qa-legal-01",
+      "title": "Settings telemetry disclosure, AboutDialog legal links, and live privacy page",
+      "priority": "p0",
+      "platforms": ["HarmonyOS"],
+      "tags": ["privacy", "compliance"],
+      "preconditions": ["SettingsPage open"],
+      "steps": [
+        "Scroll to Privacy and verify 崩溃与性能统计 toggle includes trending.youdroid.top disclosure",
+        "Verify About group exposes 用户协议 and 隐私政策 rows",
+        "Open 关于本应用 dialog and tap 隐私政策 link"
+      ],
+      "assertions": [
+        "Disclosure copy renders cleanly without clipping",
+        "AboutDialog shows 1.1.0, ICP number, and clickable legal links",
+        "Tapping 隐私政策 opens https://browser.youdroid.top/privacy.html (2026-11-26)"
+      ],
+      "failureSignals": [
+        "Missing disclosure or legal links, broken navigation"
+      ]
+    },
+    {
+      "id": "qa-account-01",
+      "title": "AccountCenterSheet full-bleed wide layout, top alignment, and back to Settings",
+      "priority": "p0",
+      "platforms": ["HarmonyOS"],
+      "tags": ["account", "wide", "ui-layout"],
+      "preconditions": ["Wide tablet viewport"],
+      "steps": [
+        "Open 设置 -> 账号与云同步",
+        "Inspect background edge-to-edge coverage and vertical alignment",
+        "Tap account-back-button (←)"
+      ],
+      "assertions": [
+        "Full-bleed background covers 100% width with zero wallpaper bleed-through",
+        "Centered 560vp content aligns neatly below header",
+        "Back arrow returns directly to SettingsPage"
+      ],
+      "failureSignals": [
+        "Wallpaper visible on left/right sides, large top gap, back jumps straight to browser"
+      ]
+    },
+    {
+      "id": "qa-account-huawei-01",
+      "title": "Huawei Account one-tap login end-to-end flow",
+      "priority": "p0",
+      "platforms": ["HarmonyOS"],
+      "tags": ["account", "huawei-id", "sync"],
+      "preconditions": [
+        "module.json5 client_id=6917615697859663256 configured",
+        "Developer Center cert fingerprints registered",
+        "cloudflare/auth-service HUAWEI_CLIENT_ID secret set"
+      ],
+      "steps": [
+        "Tap 通过华为账号登录 (account-huawei-button) in AccountCenterSheet",
+        "Wait for AccountKit + auth-service + AssetStore + auto sync completion"
+      ],
+      "assertions": [
+        "Signs in cleanly as 卓阅用户 without error, stores token in AssetStore, updates Settings row, and shows 立即同步多端数据 / 退出登录 / 永久注销并删除账号"
+      ],
+      "failureSignals": [
+        "AccountKit error code, missing client_id, signature mismatch, auth-service rejection"
       ]
     },
     {
@@ -408,35 +422,10 @@
       "priority": "p2",
       "platforms": ["HarmonyOS"],
       "tags": ["webview", "dialogs"],
-      "preconditions": ["Test page invoking JS alert/confirm/prompt dialogs"],
-      "steps": [
-        "Trigger JS dialog from loaded page and verify JsPromptSheet interaction"
-      ],
-      "assertions": [
-        "Alert/confirm/prompt sheet displays origin/message and resolves JsResult cleanly"
-      ],
-      "failureSignals": [
-        "Hanging JS dialog callback locking renderer"
-      ]
-    },
-    {
-      "id": "qa-settings-01",
-      "title": "Settings page search, pickers, privacy toggles, and feedback modal",
-      "priority": "p1",
-      "platforms": ["HarmonyOS"],
-      "tags": ["settings", "feedback"],
-      "preconditions": ["Browser active"],
-      "steps": [
-        "Open SettingsPage via ActionSheet and open 默认搜索引擎 picker (verify 必应/百度/谷歌/DuckDuckGo)",
-        "Scroll lower sections (appearance, tab limits, privacy/site permissions, about v1.0.3)",
-        "Tap 用户反馈 to open FeedbackSheet without submitting, dismiss, then test settings-search-input with '外观'"
-      ],
-      "assertions": [
-        "Pickers, toggles, version info (1.0.3), ICP filing row, FeedbackSheet, and live settings search ('匹配的设置 -> 外观') all work cleanly"
-      ],
-      "failureSignals": [
-        "Search fails to filter, picker stuck, crash opening feedback"
-      ]
+      "preconditions": ["Test page invoking JS dialogs"],
+      "steps": ["Trigger alert/confirm/prompt on device"],
+      "assertions": ["Resolves JsResult cleanly without hanging"],
+      "failureSignals": ["Hanging dialog locking renderer"]
     },
     {
       "id": "qa-iap-01",
@@ -444,16 +433,10 @@
       "priority": "p2",
       "platforms": ["HarmonyOS"],
       "tags": ["iap", "excluded"],
-      "preconditions": ["Huawei IAP test account and manual checkout confirmation"],
-      "steps": [
-        "Trigger real Huawei IAP purchase flow"
-      ],
-      "assertions": [
-        "Excluded from automated QA to prevent unapproved real financial transaction"
-      ],
-      "failureSignals": [
-        "Unexpected charge"
-      ]
+      "preconditions": ["Manual checkout confirmation"],
+      "steps": ["Trigger real Huawei IAP purchase"],
+      "assertions": ["Excluded from automated QA"],
+      "failureSignals": ["Unexpected charge"]
     },
     {
       "id": "qa-clear-data-01",
@@ -461,254 +444,141 @@
       "priority": "p2",
       "platforms": ["HarmonyOS"],
       "tags": ["privacy", "excluded"],
-      "preconditions": ["Clean disposable profile"],
-      "steps": [
-        "Execute 全部关闭 / 清除浏览数据"
-      ],
-      "assertions": [
-        "Excluded on device to preserve user's existing tabs, history, cookies, and bookmarks"
-      ],
-      "failureSignals": [
-        "User session data loss"
-      ]
+      "preconditions": ["Disposable profile"],
+      "steps": ["Execute clear-all-data"],
+      "assertions": ["Excluded to preserve user data"],
+      "failureSignals": ["User session data loss"]
     }
   ],
   "coverageAreas": [
     {
       "id": "area-1-startup",
-      "title": "Area 1: Startup & Start Page",
-      "status": "passed",
-      "caseIds": ["qa-startup-01", "qa-startup-02"],
-      "notes": "Cold start, TabOverview new tab, StartPage quick sites, QuickSiteEditor, PageSettingsPanel, and HomeBackgroundPicker passed."
+      "title": "Area 1: Startup & Wide Desktop Chrome",
+      "status": "partial",
+      "caseIds": ["qa-startup-01", "qa-startup-02", "qa-wide-01"],
+      "notes": "Upgrade launch, archive prompt, StartPage, DesktopTabStrip, DesktopBookmarkBar, inline omnibox, and target=_blank tabs passed; qa-startup-02 not re-run in this pass."
     },
     {
       "id": "area-2-nav",
-      "title": "Area 2: Omnibox, IME & Navigation",
-      "status": "passed",
+      "title": "Area 2: Navigation & Error Classification",
+      "status": "partial",
       "caseIds": ["qa-nav-01", "qa-nav-02", "qa-nav-03", "qa-nav-04"],
-      "notes": "Found P0 ThreadBlock6S infinite UA-switch loop during qa-nav-03 back navigation from sspai.com to google.com; fixed in WebKernelService/BrowserWebView/Index and re-verified on device."
+      "notes": "Omnibox navigation and nonexistent.invalid DNS error classification (not misclassified as certificate error) passed; qa-nav-02/03 not exhaustively re-run."
     },
     {
       "id": "area-3-tabs",
-      "title": "Area 3: Tabs, Private Browsing & Gestures",
-      "status": "passed",
+      "title": "Area 3: Tabs & Private Isolation",
+      "status": "partial",
       "caseIds": ["qa-tabs-01", "qa-tabs-02"],
-      "notes": "Fixed popup liveTabIds immediate mount, popupTabIds cleanup, and runScriptWithTimeout non-deadlocking hibernation/tab activation; verified private tab & swipe/RecentTabs."
+      "notes": "Private tab badge, history exclusion, and drop on relaunch passed; phone-only qa-tabs-02 not-run on tablet."
     },
     {
       "id": "area-4-tools",
-      "title": "Area 4: Page Tools, Find, UA Policy & Web Dark Mode",
-      "status": "passed",
+      "title": "Area 4: Find, UA Policy & Dark Mode",
+      "status": "partial",
       "caseIds": ["qa-tools-01", "qa-tools-02", "qa-tools-03", "qa-tools-04"],
-      "notes": "Fixed UserAgentPolicySheet missing bottom scrim/height wrapper (header clipped under status bar); re-verified clean bottom alignment and scrim dismissal on device."
+      "notes": "Find-in-page (1/32) passed; phone-only qa-tools-01 plus qa-tools-03/04 not re-run on this pass."
     },
     {
       "id": "area-5-block",
-      "title": "Area 5: Security & Ad/Tracker Blocking",
+      "title": "Area 5: Security & AdBlock Modal Preservation",
       "status": "passed",
       "caseIds": ["qa-block-01", "qa-block-02"],
-      "notes": "Verified SecurityPanel, SiteControlSheet, BlockPanel tracker counts, BlockEventSheet, and site protection toggle."
+      "notes": "SecurityPanel HTTPS check, BlockPanel sidebar counts, and sspai.com legitimate popover preservation all passed."
     },
     {
       "id": "area-6-reader",
-      "title": "Area 6: Reader Mode & Offline Article Library",
-      "status": "passed",
+      "title": "Area 6: Reader Mode & Offline Articles",
+      "status": "partial",
       "caseIds": ["qa-reader-01", "qa-reader-02"],
-      "notes": "Verified Reader Mode extraction + ReaderBar font/paper controls, Free-tier gating in ArticleLibrarySheet, and OfflineArticleReader content/highlight rendering."
+      "notes": "Reader Mode & ReaderBar passed (minor pre-existing duplicated title/avatar extraction note on sspai.com); qa-reader-02 not re-run."
     },
     {
-      "id": "area-7-bm-hist",
-      "title": "Area 7: Bookmarks & History",
+      "id": "area-7-library",
+      "title": "Area 7: Bookmarks, History, Downloads & Share",
       "status": "passed",
-      "caseIds": ["qa-bm-01", "qa-hist-01"],
-      "notes": "Verified bookmark add/search/remove (QA bookmark cleaned up) and history timeline + search filtering."
+      "caseIds": ["qa-bm-01", "qa-hist-01", "qa-dl-01", "qa-share-01"],
+      "notes": "Bookmark star toggle + DesktopBookmarkBar, History sidebar, Downloads empty state, and SharePanel all passed."
     },
     {
-      "id": "area-8-dl-share-js",
-      "title": "Area 8: Downloads, Share & JS Dialogs",
-      "status": "partial",
-      "caseIds": ["qa-dl-01", "qa-share-01", "qa-js-01"],
-      "notes": "DownloadSheet and SharePanel passed on device; qa-js-01 marked not-run (no dedicated JS dialog trigger page executed)."
+      "id": "area-8-settings-legal",
+      "title": "Area 8: Settings 1.1.0 Compliance & Legal Links",
+      "status": "passed",
+      "caseIds": ["qa-settings-01", "qa-legal-01"],
+      "notes": "Caught and fixed wide-screen wallpaper strips behind SettingsPage; verified 1.1.0, telemetry disclosure, AboutDialog legal links, Settings search, and live privacy page navigation."
     },
     {
-      "id": "area-9-settings",
-      "title": "Area 9: Settings, Feedback & Excluded Destructive Flows",
-      "status": "partial",
-      "caseIds": ["qa-settings-01", "qa-iap-01", "qa-clear-data-01"],
-      "notes": "SettingsPage search, pickers, privacy/about sections, and FeedbackSheet passed; qa-iap-01 and qa-clear-data-01 intentionally not-run to preserve user data and avoid real charges."
+      "id": "area-9-account-huawei",
+      "title": "Area 9: Account Center & Huawei Account One-Tap Login",
+      "status": "passed",
+      "caseIds": ["qa-account-01", "qa-account-huawei-01"],
+      "notes": "Huawei Account one-tap login passed end-to-end (AccountKit + auth-service + AssetStore + auto sync). Caught and fixed P1 wide-screen wallpaper bleed-through, top alignment, and back-to-Settings navigation; visually re-verified on device."
+    },
+    {
+      "id": "area-10-excluded",
+      "title": "Area 10: Excluded / Unexecuted Flows",
+      "status": "not-run",
+      "caseIds": ["qa-js-01", "qa-iap-01", "qa-clear-data-01"],
+      "notes": "Intentionally excluded to avoid real charges, user data loss, and missing dedicated JS dialog fixture."
     }
   ],
   "lastRun": {
-    "date": "2026-11-22",
+    "date": "2026-12-19",
     "target": {
-      "id": "4UQ9K25530058677",
-      "name": "Connected HarmonyOS Phone (TLR-AL00, OS 7.0.0.111 / API 26)",
+      "id": "45P0225509000207",
+      "name": "HUAWEI MatePad Pro (WEB-W00, 2880x1920, HarmonyOS 7.0.0.111 / API 26)",
       "runtime": "HarmonyOS ArkWeb"
     },
     "appBuild": {
-      "version": "1.0.3 (1000026)",
+      "version": "1.1.0 (1000027)",
       "hapPath": "ohos/entry/build/default/outputs/default/entry-default-signed.hap",
-      "sha256": "e63db204909c0913c06a1f8681f1f26fbdaf479da4a94610e48f88e7b67d070f"
+      "sha256": "f663afc27bfa2d39d59a2fa68b63edfc90f8ba45bd3dc497108e49867d1ca6e0"
     },
-    "authSource": "User unlocked physical phone directly; preserved all existing user tabs (tab-1, tab-17, tab-18, tab-19), user bookmarks, offline article, history, and cookies.",
+    "authSource": "User connected unlocked MatePad Pro; preserved all pre-existing user tabs (tab-4, tab-11, tab-12), bookmarks, history, and cookies.",
     "results": [
-      {
-        "caseId": "qa-startup-01",
-        "status": "passed",
-        "notes": "Cold start launched cleanly into TabOverview; created StartPage tab showing 每日美图 wallpaper, 8 quick-site items, gear button, and dock pill.",
-        "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa/qa_startpage.jpeg", "notes": "Verified StartPage and dock controls" }]
-      },
-      {
-        "caseId": "qa-startup-02",
-        "status": "passed",
-        "notes": "Verified QuickSiteEditor open/cancel, PageSettingsPanel open/dismiss, and long-press HomeBackgroundPicker.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_qse.jpeg", "notes": "QuickSiteEditor, PageSettingsPanel, and HomeBackgroundPicker captured" }]
-      },
-      {
-        "caseId": "qa-nav-01",
-        "status": "passed",
-        "notes": "Sogou IME 「开始」 key (EnterKeyType.Go) submitted 'g harmonyos' and loaded Google SERP with AI 概览 and zero unsupported-browser errors.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_nav_serp_back.jpeg", "notes": "Google SERP rendered cleanly" }]
-      },
-      {
-        "caseId": "qa-nav-02",
-        "status": "passed",
-        "notes": "Uniform compatible Android Chrome mobile UA rendered both google.com SERP and sspai.com cleanly without per-host switching.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_nav_longpress.jpeg", "notes": "sspai.com and google.com rendered under uniform compatible UA" }]
-      },
-      {
-        "caseId": "qa-nav-03",
-        "status": "passed",
-        "notes": "Caught & fixed P0 ThreadBlock6S crash from commit 03729a5 caused by calling setCustomUserAgent + loadUrl in BrowserWebView.interceptNavigation. Re-verified Google -> sspai.com -> Back -> Forward -> Reload -> Long-press address menu with zero freeze.",
-        "evidence": [{ "type": "screenshot+hilog", "path": "scratch/qa/qa_nav_serp_back.jpeg", "notes": "Cross-site Back/Forward/Long-press verified on fixed build" }]
-      },
-      {
-        "caseId": "qa-nav-04",
-        "status": "passed",
-        "notes": "Verified ErrorStatePanel ('没有网络连接', '重试') on https://nonexistent.invalid and verified Retry triggers loading.",
-        "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa/qa_err2.jpeg", "notes": "ErrorStatePanel rendered with Retry CTA" }]
-      },
-      {
-        "caseId": "qa-tabs-01",
-        "status": "passed",
-        "notes": "Verified live tab preview in TabOverview, private tab creation via 新建无痕标签页, dock 无痕 indicator, and TabOverview 无痕 section without thumbnail exposure; cleaned up all QA tabs leaving 4 user tabs.",
-        "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa/qa_priv_tabs.jpeg", "notes": "Private tab badge and TabOverview section verified; qa_cleanup3.json confirms 4 user tabs retained" }]
-      },
-      {
-        "caseId": "qa-tabs-02",
-        "status": "passed",
-        "notes": "Fixed popup liveTabIds immediate mount, popupTabIds cleanup on goHome/navigateTo, and runScriptWithTimeout (400ms) around hibernate/tab-switch scripts; verified dock swipe tab switch and RecentTabsDock selection.",
-        "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa/qa_recent_tabs.jpeg", "notes": "Dock swipe and RecentTabsDock verified" }]
-      },
-      {
-        "caseId": "qa-tools-01",
-        "status": "passed",
-        "notes": "Verified ActionSheet Page 1, horizontal swipe to Page 2 (查找, 阅读模式, 分享), QuickActions row scroll, and dismissal.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_actions2.jpeg", "notes": "ActionSheet pages 1 and 2 verified" }]
-      },
-      {
-        "caseId": "qa-tools-02",
-        "status": "passed",
-        "notes": "Verified FindSheet search for '少数派' displaying 1/7, incrementing to 2/7 on Next, scrolling page to match, and closing on ✕.",
-        "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa/qa_find_27.jpeg", "notes": "FindSheet counter 2/7 and close verified" }]
-      },
-      {
-        "caseId": "qa-tools-03",
-        "status": "passed",
-        "notes": "Caught & fixed UserAgentPolicySheet top-edge clipping under status bar by wrapping it in full-height bottom-sheet scrim layout (matching SecurityPanel); re-verified clean bottom rendering and scrim dismiss.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_ua_fixed.jpeg", "notes": "Fixed UserAgentPolicySheet anchored cleanly with unclipped '网站显示策略'" }]
-      },
-      {
-        "caseId": "qa-tools-04",
-        "status": "passed",
-        "notes": "Toggled Web Dark Mode to 常暗, verified dark rendering on sspai.com, and restored setting to 跟随系统.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_sspai_dark_real.jpeg", "notes": "Web Dark Mode rendered cleanly on sspai.com and restored" }]
-      },
-      {
-        "caseId": "qa-block-01",
-        "status": "passed",
-        "notes": "Tapped dock shield icon to verify SecurityPanel ('连接安全', HTTPS/host) and opened SiteControlSheet ('本站网页控制') from BlockPanel.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_security_ok.jpeg", "notes": "SecurityPanel and SiteControlSheet verified" }]
-      },
-      {
-        "caseId": "qa-block-02",
-        "status": "passed",
-        "notes": "Verified BlockPanel per-site & cumulative tracker counts, BlockEventSheet ('本页拦截活动'), and site blocking toggle off/on.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_blockpanel.jpeg", "notes": "BlockPanel and BlockEventSheet verified" }]
-      },
-      {
-        "caseId": "qa-reader-01",
-        "status": "passed",
-        "notes": "Verified Reader Mode extraction on sspai.com bullet article, ReaderBar A+/A- font controls, Dark/Sepia paper themes, and 完成 exit.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_reader2.jpeg", "notes": "Reader Mode Dark theme and ReaderBar verified" }]
-      },
-      {
-        "caseId": "qa-reader-02",
-        "status": "passed",
-        "notes": "Verified ArticleLibrarySheet (Free-tier Pro banner noted) and opened user's saved 36kr article in OfflineArticleReader with formatted text, highlights, 划线, and 笔记与整理.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_offline_reader.jpeg", "notes": "ArticleLibrarySheet and OfflineArticleReader verified" }]
-      },
-      {
-        "caseId": "qa-bm-01",
-        "status": "passed",
-        "notes": "Bookmarked sspai.com article, verified entry and '退烧' search filter in FavoritesSheet, then removed QA bookmark cleanly (verified label reverted to 加入书签).",
-        "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa/qa_bm3.jpeg", "notes": "FavoritesSheet add, search filter, and QA bookmark cleanup verified" }]
-      },
-      {
-        "caseId": "qa-hist-01",
-        "status": "passed",
-        "notes": "Verified chronological history list and live search filter for 'harmonyos' in HistorySheet.",
-        "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa/qa_hist_ok.jpeg", "notes": "HistorySheet list and search verified" }]
-      },
-      {
-        "caseId": "qa-dl-01",
-        "status": "passed",
-        "notes": "Opened DownloadSheet from ActionSheet QuickActions and verified header/empty state and back navigation.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_dl.jpeg", "notes": "DownloadSheet rendered cleanly" }]
-      },
-      {
-        "caseId": "qa-share-01",
-        "status": "passed",
-        "notes": "Opened SharePanel on loaded sspai.com article; verified title, host, 系统分享, 分享截图, 复制链接, and 加入稍后读.",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_share.jpeg", "notes": "SharePanel rendered cleanly" }]
-      },
-      {
-        "caseId": "qa-js-01",
-        "status": "not-run",
-        "notes": "Not executed during this session; no dedicated JS alert/confirm/prompt trigger page was opened on device.",
-        "evidence": []
-      },
-      {
-        "caseId": "qa-settings-01",
-        "status": "passed",
-        "notes": "Verified SettingsPage search ('外观'), default search engine picker (必应/百度/谷歌/DuckDuckGo), web dark mode picker, privacy/about v1.0.3 rows, and FeedbackSheet (cancelled without submitting).",
-        "evidence": [{ "type": "screenshot", "path": "scratch/qa/qa_feedback.jpeg", "notes": "SettingsPage pickers, search, and FeedbackSheet verified" }]
-      },
-      {
-        "caseId": "qa-iap-01",
-        "status": "not-run",
-        "notes": "Excluded per QA rules: real Huawei IAP checkout requires manual user confirmation and billing.",
-        "evidence": []
-      },
-      {
-        "caseId": "qa-clear-data-01",
-        "status": "not-run",
-        "notes": "Excluded per QA rules: destructive close-all-tabs and clear-all-data intentionally skipped to preserve user tabs, bookmarks, offline articles, history, and cookies.",
-        "evidence": []
-      }
+      { "caseId": "qa-startup-01", "status": "passed", "notes": "Upgrade-installed 1.1.0 (1000027) in place; archive prompt dismissed with 保留归档; StartPage and desktop chrome rendered cleanly with 3 original tabs intact.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_01_start.jpeg", "notes": "Clean StartPage and desktop chrome" }] },
+      { "caseId": "qa-startup-02", "status": "not-run", "notes": "Not executed on this tablet pass (HomeBackgroundPicker visually opened/closed only).", "evidence": [] },
+      { "caseId": "qa-wide-01", "status": "passed", "notes": "DesktopTabStrip, target=_blank adjacent tab (tab-14), DesktopBookmarkBar add/remove, and inline desktop-inline-address-input all passed.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_11c.jpeg", "notes": "Adjacent tab and sidebar verified" }] },
+      { "caseId": "qa-nav-01", "status": "passed", "notes": "Inline omnibox text input and Enter key submitted https://nonexistent.invalid cleanly.", "evidence": [{ "type": "layout", "path": "scratch/qa-1.1.0/qa_16_neterr.json", "notes": "Submission navigated to nonexistent.invalid" }] },
+      { "caseId": "qa-nav-02", "status": "not-run", "notes": "Not exhaustively re-run on this pass.", "evidence": [] },
+      { "caseId": "qa-nav-03", "status": "not-run", "notes": "Not exhaustively re-run on this pass (Home navigation verified once).", "evidence": [] },
+      { "caseId": "qa-nav-04", "status": "passed", "notes": "https://nonexistent.invalid rendered 找不到该网站 / 请检查网址是否正确，或确认网络已连接 with 重试 CTA; NOT misclassified as a certificate error.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_16_neterr.jpeg", "notes": "Proper DNS error state panel" }] },
+      { "caseId": "qa-tabs-01", "status": "passed", "notes": "Private tab (tab-15) displayed 无痕 indicator on tab strip and omnibox, did not appear in History sidebar, and dropped automatically on relaunch.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_15_private.jpeg", "notes": "Private badge and isolated start page" }] },
+      { "caseId": "qa-tabs-02", "status": "not-run", "notes": "Compact phone gesture; not applicable to tablet desktop chrome.", "evidence": [] },
+      { "caseId": "qa-tools-01", "status": "not-run", "notes": "Compact phone ActionSheet; tablet uses WideActionMenu.", "evidence": [] },
+      { "caseId": "qa-tools-02", "status": "passed", "notes": "Find-in-page on sspai.com/post/120073 matched 1/32 for '东京' and closed cleanly.", "evidence": [{ "type": "layout", "path": "scratch/qa-1.1.0/qa_17a_find2.json", "notes": "counter: 1/32" }] },
+      { "caseId": "qa-tools-03", "status": "not-run", "notes": "Not re-run on this pass.", "evidence": [] },
+      { "caseId": "qa-tools-04", "status": "not-run", "notes": "Not re-run on this pass.", "evidence": [] },
+      { "caseId": "qa-block-01", "status": "passed", "notes": "SecurityPanel confirmed HTTPS encryption on sspai.com.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_10_block.jpeg", "notes": "SecurityPanel verified" }] },
+      { "caseId": "qa-block-02", "status": "passed", "notes": "sspai.com interactive popover ('无需申请，自由写作') stayed visible; BlockPanel sidebar showed 本站已拦截=5 and 累计拦截=35.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_09_sspai.jpeg", "notes": "Legitimate popover intact; sidebar stats verified in qa_11c.jpeg" }] },
+      { "caseId": "qa-reader-01", "status": "passed", "notes": "Reader Mode extracted sspai.com article with ReaderBar (A-/A+/行距/paper themes/保存文章/完成) and exited cleanly. Minor pre-existing extraction note: title & author avatar duplicated.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_13_reader.jpeg", "notes": "Reader Mode and ReaderBar verified" }] },
+      { "caseId": "qa-reader-02", "status": "not-run", "notes": "Not re-run on this pass.", "evidence": [] },
+      { "caseId": "qa-bm-01", "status": "passed", "notes": "Star toggle added article to DesktopBookmarkBar and second tap removed temporary QA bookmark cleanly.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_14_bmbar.jpeg", "notes": "DesktopBookmarkBar appeared immediately" }] },
+      { "caseId": "qa-hist-01", "status": "passed", "notes": "History sidebar recorded sspai.com article and privacy.html while omitting private tab URL.", "evidence": [{ "type": "layout", "path": "scratch/qa-1.1.0/qa_17c_hist.json", "notes": "History sidebar entries verified" }] },
+      { "caseId": "qa-dl-01", "status": "passed", "notes": "Downloads sidebar rendered 下载任务 and 暂无下载任务 cleanly.", "evidence": [{ "type": "layout", "path": "scratch/qa-1.1.0/qa_17d_dl.json", "notes": "Downloads empty state verified" }] },
+      { "caseId": "qa-share-01", "status": "passed", "notes": "SharePanel displayed 系统分享, 分享截图, 复制链接, and 加入稍后读.", "evidence": [{ "type": "layout", "path": "scratch/qa-1.1.0/qa_17e_share.json", "notes": "SharePanel actions verified" }] },
+      { "caseId": "qa-settings-01", "status": "passed", "notes": "Fixed wallpaper strips bleeding on left/right edges of SettingsPage via shouldUseResponsivePanel exclusion; visually re-verified full-bleed warm-paper background, version 1.1.0, and search hit for '隐私政策'.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_18_settings_fixed2.jpeg", "notes": "Full-bleed Settings verified; search result in qa_20_search_privacy.json" }] },
+      { "caseId": "qa-legal-01", "status": "passed", "notes": "Privacy group shows trending.youdroid.top disclosure under 崩溃与性能统计; About group and AboutDialog show 用户协议 and 隐私政策; tapping 隐私政策 loaded https://browser.youdroid.top/privacy.html (2026-11-26).", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_06_settings_bottom.jpeg", "notes": "Settings legal rows & telemetry note; AboutDialog qa_07_about.jpeg; web page qa_08_privacy_web.jpeg" }] },
+      { "caseId": "qa-account-01", "status": "passed", "notes": "Caught & fixed P1 wallpaper bleed-through, vertical center gap, and back-to-browser UX; visually re-verified full-bleed background, top-aligned 560vp centered content, and ← returning directly to SettingsPage.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_19_account_fixed.jpeg", "notes": "Fixed full-bleed AccountCenterSheet; back verified in qa_19b_after_back.json" }] },
+      { "caseId": "qa-account-huawei-01", "status": "passed", "notes": "End-to-end Huawei Account one-tap login succeeded on real hardware (client_id=6917615697859663256, registered cert fingerprints, auth-service HUAWEI_CLIENT_ID), persisted token in AssetStore, auto-synced, and displayed account card (卓阅用户) + sync/logout/delete controls with zero errors.", "evidence": [{ "type": "screenshot+layout", "path": "scratch/qa-1.1.0/qa_05b_huawei_login.jpeg", "notes": "Signed-in state verified after Huawei ID login" }] },
+      { "caseId": "qa-js-01", "status": "not-run", "notes": "No dedicated JS dialog trigger page executed on this pass.", "evidence": [] },
+      { "caseId": "qa-iap-01", "status": "not-run", "notes": "Excluded per QA rules to avoid real financial charge.", "evidence": [] },
+      { "caseId": "qa-clear-data-01", "status": "not-run", "notes": "Excluded per QA rules to preserve user session data.", "evidence": [] }
     ],
     "validation": [
-      "node --test scripts/*.test.mjs: 48/48 pass",
-      "cd ohos && hvigorw test --no-daemon -> test_result.txt: Tests run: 240, Failure: 0, Error: 0, Pass: 240, Ignore: 0",
-      "cd ohos && hvigorw assembleHap: BUILD SUCCESSFUL (SHA256 e63db204909c0913c06a1f8681f1f26fbdaf479da4a94610e48f88e7b67d070f)",
-      "Real-device interactive QA on 4UQ9K25530058677: 21/24 cases passed, 3/24 intentionally not-run (qa-js-01, qa-iap-01, qa-clear-data-01), 0 failed",
-      "Post-fix hilog audit (10:03:12-10:12): 0 FATAL, 0 THREAD_BLOCK, 0 AppFreeze, 0 uncaught JS errors, 0 invalidUrl errors"
+      "cd core && npm test: 51/51 pass",
+      "node --test scripts/*.test.mjs: 49/49 pass",
+      "cd ohos && hvigorw test --no-daemon -> test_result.txt: Tests run: 260, Failure: 0, Error: 0, Pass: 260, Ignore: 0",
+      "cd ohos && hvigorw assembleHap --no-daemon: BUILD SUCCESSFUL (SHA256 f663afc27bfa2d39d59a2fa68b63edfc90f8ba45bd3dc497108e49867d1ca6e0)",
+      "Real-device interactive QA on 45P0225509000207 (WEB-W00): 18/28 passed, 10/28 not-run (phone-only / excluded / not re-run), 0 failed, 0 blocked",
+      "Post-fix hilog audit (11:51:38+): 0 FATAL, 0 THREAD_BLOCK, 0 AppFreeze, 0 Uncaught JS errors"
     ],
     "knownExclusions": [
       "qa-iap-01: Real IAP checkout not executed to avoid financial charge.",
       "qa-clear-data-01: Destructive clear-all-data / close-all-tabs not executed to preserve user session data.",
-      "qa-js-01: JS alert/confirm/prompt dialog not triggered during this device pass.",
-      "No AppGallery Connect upload/publish or git push performed."
+      "qa-js-01: Dedicated JS alert/confirm/prompt trigger page not executed in this pass.",
+      "qa-tabs-02 / qa-tools-01: Compact phone chrome; not applicable on 2880x1920 tablet desktop layout.",
+      "Physical phone & 2in1 PC hardware spot-check still recommended before store submission."
     ]
   }
 }

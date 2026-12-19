@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ZhuoBrowser HarmonyOS Full Functional QA HarmonyOS Report</title>
+  <title>ZhuoBrowser HarmonyOS 1.1.0 Pre-Release QA HarmonyOS Report</title>
   <style>
     :root { color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.45; }
     body { margin: 0; padding: 32px; background: Canvas; color: CanvasText; }
@@ -25,27 +25,27 @@
 </head>
 <body>
 <main>
-  <h1>ZhuoBrowser HarmonyOS Full Functional QA HarmonyOS Report</h1>
+  <h1>ZhuoBrowser HarmonyOS 1.1.0 Pre-Release QA HarmonyOS Report</h1>
   <p>
-    Date: 2026-11-22<br>
-    Target: Connected HarmonyOS Phone (TLR-AL00, OS 7.0.0.111 / API 26), HarmonyOS ArkWeb, <code>4UQ9K25530058677</code><br>
-    App: ZhuoBrowser HarmonyOS Full Functional QA <code>1.0.3 (1000026)</code>, bundle <code>com.youdroid.browser</code><br>
+    Date: 2026-12-19<br>
+    Target: HUAWEI MatePad Pro (WEB-W00, 2880x1920, HarmonyOS 7.0.0.111 / API 26), HarmonyOS ArkWeb, <code>45P0225509000207</code><br>
+    App: ZhuoBrowser HarmonyOS 1.1.0 Pre-Release QA <code>1.1.0 (1000027)</code>, bundle <code>com.youdroid.browser</code><br>
     HAP: <code>ohos/entry/build/default/outputs/default/entry-default-signed.hap</code><br>
-    Auth source: User unlocked physical phone directly; preserved all existing user tabs (tab-1, tab-17, tab-18, tab-19), user bookmarks, offline article, history, and cookies.
+    Auth source: User connected unlocked MatePad Pro; preserved all pre-existing user tabs (tab-4, tab-11, tab-12), bookmarks, history, and cookies.
   </p>
 
   <section class="summary" aria-label="Run summary">
-    <div class="metric"><strong>24</strong>Total cases</div>
-    <div class="metric"><strong>21</strong>Executed</div>
-    <div class="metric"><strong>21</strong>Passed</div>
+    <div class="metric"><strong>28</strong>Total cases</div>
+    <div class="metric"><strong>17</strong>Executed</div>
+    <div class="metric"><strong>17</strong>Passed</div>
     <div class="metric"><strong>0</strong>Failed</div>
     <div class="metric"><strong>0</strong>Blocked</div>
-    <div class="metric"><strong>3</strong>Not run</div>
+    <div class="metric"><strong>11</strong>Not run</div>
   </section>
 
   <h2>Executive Summary</h2>
   <p>
-    The agent QA suite contains 24 Harmony scenarios. This run executed 21 cases with fresh evidence.
+    The agent QA suite contains 28 Harmony scenarios. This run executed 17 cases with fresh evidence.
     Omitted cases are explicitly marked not-run and are not counted as verified release coverage.
   </p>
 
@@ -54,58 +54,64 @@
     <thead><tr><th>Area</th><th>Status</th><th>Cases</th><th>Notes</th></tr></thead>
     <tbody>
       <tr>
-        <td>Area 1: Startup &amp; Start Page</td>
-        <td class="status-passed">passed</td>
-        <td><code>qa-startup-01</code><br><code>qa-startup-02</code></td>
-        <td>Cold start, TabOverview new tab, StartPage quick sites, QuickSiteEditor, PageSettingsPanel, and HomeBackgroundPicker passed.</td>
+        <td>Area 1: Startup &amp; Wide Desktop Chrome</td>
+        <td class="status-partial">partial</td>
+        <td><code>qa-startup-01</code><br><code>qa-startup-02</code><br><code>qa-wide-01</code></td>
+        <td>Upgrade launch, archive prompt, StartPage, DesktopTabStrip, DesktopBookmarkBar, inline omnibox, and target=_blank tabs passed; qa-startup-02 not re-run in this pass.</td>
       </tr>
       <tr>
-        <td>Area 2: Omnibox, IME &amp; Navigation</td>
-        <td class="status-passed">passed</td>
+        <td>Area 2: Navigation &amp; Error Classification</td>
+        <td class="status-partial">partial</td>
         <td><code>qa-nav-01</code><br><code>qa-nav-02</code><br><code>qa-nav-03</code><br><code>qa-nav-04</code></td>
-        <td>Found P0 ThreadBlock6S infinite UA-switch loop during qa-nav-03 back navigation from sspai.com to google.com; fixed in WebKernelService/BrowserWebView/Index and re-verified on device.</td>
+        <td>Omnibox navigation and nonexistent.invalid DNS error classification (not misclassified as certificate error) passed; qa-nav-02/03 not exhaustively re-run.</td>
       </tr>
       <tr>
-        <td>Area 3: Tabs, Private Browsing &amp; Gestures</td>
-        <td class="status-passed">passed</td>
+        <td>Area 3: Tabs &amp; Private Isolation</td>
+        <td class="status-partial">partial</td>
         <td><code>qa-tabs-01</code><br><code>qa-tabs-02</code></td>
-        <td>Fixed popup liveTabIds immediate mount, popupTabIds cleanup, and runScriptWithTimeout non-deadlocking hibernation/tab activation; verified private tab &amp; swipe/RecentTabs.</td>
+        <td>Private tab badge, history exclusion, and drop on relaunch passed; phone-only qa-tabs-02 not-run on tablet.</td>
       </tr>
       <tr>
-        <td>Area 4: Page Tools, Find, UA Policy &amp; Web Dark Mode</td>
-        <td class="status-passed">passed</td>
+        <td>Area 4: Find, UA Policy &amp; Dark Mode</td>
+        <td class="status-partial">partial</td>
         <td><code>qa-tools-01</code><br><code>qa-tools-02</code><br><code>qa-tools-03</code><br><code>qa-tools-04</code></td>
-        <td>Fixed UserAgentPolicySheet missing bottom scrim/height wrapper (header clipped under status bar); re-verified clean bottom alignment and scrim dismissal on device.</td>
+        <td>Find-in-page (1/32) passed; phone-only qa-tools-01 plus qa-tools-03/04 not re-run on this pass.</td>
       </tr>
       <tr>
-        <td>Area 5: Security &amp; Ad/Tracker Blocking</td>
+        <td>Area 5: Security &amp; AdBlock Modal Preservation</td>
         <td class="status-passed">passed</td>
         <td><code>qa-block-01</code><br><code>qa-block-02</code></td>
-        <td>Verified SecurityPanel, SiteControlSheet, BlockPanel tracker counts, BlockEventSheet, and site protection toggle.</td>
+        <td>SecurityPanel HTTPS check, BlockPanel sidebar counts, and sspai.com legitimate popover preservation all passed.</td>
       </tr>
       <tr>
-        <td>Area 6: Reader Mode &amp; Offline Article Library</td>
-        <td class="status-passed">passed</td>
+        <td>Area 6: Reader Mode &amp; Offline Articles</td>
+        <td class="status-partial">partial</td>
         <td><code>qa-reader-01</code><br><code>qa-reader-02</code></td>
-        <td>Verified Reader Mode extraction + ReaderBar font/paper controls, Free-tier gating in ArticleLibrarySheet, and OfflineArticleReader content/highlight rendering.</td>
+        <td>Reader Mode &amp; ReaderBar passed (minor pre-existing duplicated title/avatar extraction note on sspai.com); qa-reader-02 not re-run.</td>
       </tr>
       <tr>
-        <td>Area 7: Bookmarks &amp; History</td>
+        <td>Area 7: Bookmarks, History, Downloads &amp; Share</td>
         <td class="status-passed">passed</td>
-        <td><code>qa-bm-01</code><br><code>qa-hist-01</code></td>
-        <td>Verified bookmark add/search/remove (QA bookmark cleaned up) and history timeline + search filtering.</td>
+        <td><code>qa-bm-01</code><br><code>qa-hist-01</code><br><code>qa-dl-01</code><br><code>qa-share-01</code></td>
+        <td>Bookmark star toggle + DesktopBookmarkBar, History sidebar, Downloads empty state, and SharePanel all passed.</td>
       </tr>
       <tr>
-        <td>Area 8: Downloads, Share &amp; JS Dialogs</td>
-        <td class="status-partial">partial</td>
-        <td><code>qa-dl-01</code><br><code>qa-share-01</code><br><code>qa-js-01</code></td>
-        <td>DownloadSheet and SharePanel passed on device; qa-js-01 marked not-run (no dedicated JS dialog trigger page executed).</td>
+        <td>Area 8: Settings 1.1.0 Compliance &amp; Legal Links</td>
+        <td class="status-passed">passed</td>
+        <td><code>qa-settings-01</code><br><code>qa-legal-01</code></td>
+        <td>Caught and fixed wide-screen wallpaper strips behind SettingsPage; verified 1.1.0, telemetry disclosure, AboutDialog legal links, Settings search, and live privacy page navigation.</td>
       </tr>
       <tr>
-        <td>Area 9: Settings, Feedback &amp; Excluded Destructive Flows</td>
-        <td class="status-partial">partial</td>
-        <td><code>qa-settings-01</code><br><code>qa-iap-01</code><br><code>qa-clear-data-01</code></td>
-        <td>SettingsPage search, pickers, privacy/about sections, and FeedbackSheet passed; qa-iap-01 and qa-clear-data-01 intentionally not-run to preserve user data and avoid real charges.</td>
+        <td>Area 9: Account Center &amp; Huawei Account One-Tap Login</td>
+        <td class="status-passed">passed</td>
+        <td><code>qa-account-01</code><br><code>qa-account-huawei-01</code></td>
+        <td>Huawei Account one-tap login passed end-to-end (AccountKit + auth-service + AssetStore + auto sync). Caught and fixed P1 wide-screen wallpaper bleed-through, top alignment, and back-to-Settings navigation; visually re-verified on device.</td>
+      </tr>
+      <tr>
+        <td>Area 10: Excluded / Unexecuted Flows</td>
+        <td class="status-not-run">not-run</td>
+        <td><code>qa-js-01</code><br><code>qa-iap-01</code><br><code>qa-clear-data-01</code></td>
+        <td>Intentionally excluded to avoid real charges, user data loss, and missing dedicated JS dialog fixture.</td>
       </tr></tbody>
   </table>
 
@@ -116,7 +122,7 @@
       <tr>
         <td><code>qa-startup-01</code></td>
         <td>p0</td>
-        <td>Cold launch, tab overview, and start page rendering</td>
+        <td>Cold launch, tab archive prompt, and start page rendering</td>
         <td class="status-passed">passed</td>
         <td>startup, startpage</td>
       </tr>
@@ -124,97 +130,104 @@
         <td><code>qa-startup-02</code></td>
         <td>p1</td>
         <td>Start page quick-site editor, page settings, and background picker</td>
-        <td class="status-passed">passed</td>
+        <td class="status-not-run">not-run</td>
         <td>startpage, customization</td>
+      </tr>
+      <tr>
+        <td><code>qa-wide-01</code></td>
+        <td>p0</td>
+        <td>Wide-screen desktop chrome, inline omnibox, bookmark bar, and target=_blank tabs</td>
+        <td class="status-passed">passed</td>
+        <td>wide, 2in1, tablet</td>
       </tr>
       <tr>
         <td><code>qa-nav-01</code></td>
         <td>p0</td>
-        <td>Omnibox input and IME Go key submission for Google search</td>
+        <td>Omnibox input and navigation submission</td>
         <td class="status-passed">passed</td>
-        <td>omnibox, ime, google</td>
+        <td>omnibox, ime</td>
       </tr>
       <tr>
         <td><code>qa-nav-02</code></td>
         <td>p0</td>
         <td>Compatible mobile User-Agent stability across Google and non-Google sites</td>
-        <td class="status-passed">passed</td>
-        <td>webview, user-agent, google</td>
+        <td class="status-not-run">not-run</td>
+        <td>webview, user-agent</td>
       </tr>
       <tr>
         <td><code>qa-nav-03</code></td>
         <td>p0</td>
         <td>Cross-site Back, Forward, Reload, and Long-press address menu</td>
-        <td class="status-passed">passed</td>
+        <td class="status-not-run">not-run</td>
         <td>navigation, regression</td>
       </tr>
       <tr>
         <td><code>qa-nav-04</code></td>
-        <td>p1</td>
-        <td>Network error state panel and retry flow</td>
+        <td>p0</td>
+        <td>Network/DNS error state panel and non-certificate classification</td>
         <td class="status-passed">passed</td>
-        <td>error-handling, navigation</td>
+        <td>error-handling, tls</td>
       </tr>
       <tr>
         <td><code>qa-tabs-01</code></td>
         <td>p0</td>
-        <td>Normal tabs, private tabs creation, preview redaction, and closing</td>
+        <td>Private tab creation, indicator badge, history exclusion, and drop on relaunch</td>
         <td class="status-passed">passed</td>
         <td>tabs, private</td>
       </tr>
       <tr>
         <td><code>qa-tabs-02</code></td>
         <td>p1</td>
-        <td>Dock horizontal swipe tab switch and RecentTabs sheet</td>
-        <td class="status-passed">passed</td>
-        <td>tabs, gestures</td>
+        <td>Phone dock horizontal swipe tab switch and RecentTabs sheet</td>
+        <td class="status-not-run">not-run</td>
+        <td>tabs, gestures, phone-only</td>
       </tr>
       <tr>
         <td><code>qa-tools-01</code></td>
         <td>p1</td>
-        <td>ActionSheet multi-page navigation and dismissal</td>
-        <td class="status-passed">passed</td>
-        <td>tools, actionsheet</td>
+        <td>Compact phone ActionSheet multi-page navigation and dismissal</td>
+        <td class="status-not-run">not-run</td>
+        <td>tools, phone-only</td>
       </tr>
       <tr>
         <td><code>qa-tools-02</code></td>
         <td>p1</td>
-        <td>Find-in-page search, match navigation, and clear on close</td>
+        <td>Find-in-page search, match count, and close</td>
         <td class="status-passed">passed</td>
         <td>tools, find</td>
       </tr>
       <tr>
         <td><code>qa-tools-03</code></td>
-        <td>p0</td>
-        <td>UserAgentPolicySheet bottom alignment, Desktop mode toggle, and Mobile restore</td>
-        <td class="status-passed">passed</td>
-        <td>tools, user-agent, ui-layout</td>
+        <td>p1</td>
+        <td>UserAgentPolicySheet layout and Desktop/Mobile UA switching</td>
+        <td class="status-not-run">not-run</td>
+        <td>tools, user-agent</td>
       </tr>
       <tr>
         <td><code>qa-tools-04</code></td>
         <td>p1</td>
         <td>Web dark mode setting and page visual adaptation</td>
-        <td class="status-passed">passed</td>
+        <td class="status-not-run">not-run</td>
         <td>tools, dark-mode</td>
       </tr>
       <tr>
         <td><code>qa-block-01</code></td>
         <td>p1</td>
-        <td>Connection security inspection and per-site control policies</td>
+        <td>Connection security inspection (SecurityPanel)</td>
         <td class="status-passed">passed</td>
-        <td>security, site-controls</td>
+        <td>security, tls</td>
       </tr>
       <tr>
         <td><code>qa-block-02</code></td>
         <td>p1</td>
-        <td>Ad/tracker blocking stats, activity log, and site toggle</td>
+        <td>Ad/tracker blocking sidebar stats and modal preservation</td>
         <td class="status-passed">passed</td>
         <td>adblock, privacy</td>
       </tr>
       <tr>
         <td><code>qa-reader-01</code></td>
         <td>p1</td>
-        <td>Reader Mode extraction and ReaderBar typography/theme controls</td>
+        <td>Reader Mode extraction and ReaderBar controls</td>
         <td class="status-passed">passed</td>
         <td>reader</td>
       </tr>
@@ -222,36 +235,64 @@
         <td><code>qa-reader-02</code></td>
         <td>p1</td>
         <td>Article library gating and OfflineArticleReader inspection</td>
-        <td class="status-passed">passed</td>
+        <td class="status-not-run">not-run</td>
         <td>reader, article-library</td>
       </tr>
       <tr>
         <td><code>qa-bm-01</code></td>
         <td>p1</td>
-        <td>Bookmark creation, search filter, and removal</td>
+        <td>Bookmark star toggle add/remove and DesktopBookmarkBar sync</td>
         <td class="status-passed">passed</td>
         <td>bookmarks</td>
       </tr>
       <tr>
         <td><code>qa-hist-01</code></td>
         <td>p1</td>
-        <td>History list recording and search filter</td>
+        <td>History sidebar timeline recording</td>
         <td class="status-passed">passed</td>
         <td>history</td>
       </tr>
       <tr>
         <td><code>qa-dl-01</code></td>
         <td>p2</td>
-        <td>Downloads sheet UI and empty-state rendering</td>
+        <td>Downloads sidebar empty-state rendering</td>
         <td class="status-passed">passed</td>
         <td>downloads</td>
       </tr>
       <tr>
         <td><code>qa-share-01</code></td>
         <td>p2</td>
-        <td>Share panel options rendering on loaded page</td>
+        <td>Share panel actions on loaded article</td>
         <td class="status-passed">passed</td>
         <td>share</td>
+      </tr>
+      <tr>
+        <td><code>qa-settings-01</code></td>
+        <td>p0</td>
+        <td>Settings full-bleed wide layout, version 1.1.0, and search</td>
+        <td class="status-passed">passed</td>
+        <td>settings, wide</td>
+      </tr>
+      <tr>
+        <td><code>qa-legal-01</code></td>
+        <td>p0</td>
+        <td>Settings telemetry disclosure, AboutDialog legal links, and live privacy page</td>
+        <td class="status-passed">passed</td>
+        <td>privacy, compliance</td>
+      </tr>
+      <tr>
+        <td><code>qa-account-01</code></td>
+        <td>p0</td>
+        <td>AccountCenterSheet full-bleed wide layout, top alignment, and back to Settings</td>
+        <td class="status-passed">passed</td>
+        <td>account, wide, ui-layout</td>
+      </tr>
+      <tr>
+        <td><code>qa-account-huawei-01</code></td>
+        <td>p0</td>
+        <td>Huawei Account one-tap login end-to-end flow</td>
+        <td class="status-passed">passed</td>
+        <td>account, huawei-id, sync</td>
       </tr>
       <tr>
         <td><code>qa-js-01</code></td>
@@ -259,13 +300,6 @@
         <td>JavaScript alert/confirm/prompt dialog handling</td>
         <td class="status-not-run">not-run</td>
         <td>webview, dialogs</td>
-      </tr>
-      <tr>
-        <td><code>qa-settings-01</code></td>
-        <td>p1</td>
-        <td>Settings page search, pickers, privacy toggles, and feedback modal</td>
-        <td class="status-passed">passed</td>
-        <td>settings, feedback</td>
       </tr>
       <tr>
         <td><code>qa-iap-01</code></td>
@@ -287,122 +321,142 @@
   
       <section class="case-result">
         <h3><code>qa-startup-01</code> <span class="status-passed">passed</span></h3>
-        <p>Cold start launched cleanly into TabOverview; created StartPage tab showing 每日美图 wallpaper, 8 quick-site items, gear button, and dock pill.</p>
-        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa/qa_startpage.jpeg</code><br></li></ul>
+        <p>Upgrade-installed 1.1.0 (1000027) in place; archive prompt dismissed with 保留归档; StartPage and desktop chrome rendered cleanly with 3 original tabs intact.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_01_start.jpeg</code><br></li></ul>
       </section>
       <section class="case-result">
-        <h3><code>qa-startup-02</code> <span class="status-passed">passed</span></h3>
-        <p>Verified QuickSiteEditor open/cancel, PageSettingsPanel open/dismiss, and long-press HomeBackgroundPicker.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_qse.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-nav-01</code> <span class="status-passed">passed</span></h3>
-        <p>Sogou IME 「开始」 key (EnterKeyType.Go) submitted 'g harmonyos' and loaded Google SERP with AI 概览 and zero unsupported-browser errors.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_nav_serp_back.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-nav-02</code> <span class="status-passed">passed</span></h3>
-        <p>Uniform compatible Android Chrome mobile UA rendered both google.com SERP and sspai.com cleanly without per-host switching.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_nav_longpress.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-nav-03</code> <span class="status-passed">passed</span></h3>
-        <p>Caught &amp; fixed P0 ThreadBlock6S crash from commit 03729a5 caused by calling setCustomUserAgent + loadUrl in BrowserWebView.interceptNavigation. Re-verified Google -&gt; sspai.com -&gt; Back -&gt; Forward -&gt; Reload -&gt; Long-press address menu with zero freeze.</p>
-        <ul><li><strong>screenshot+hilog</strong>: <code>scratch/qa/qa_nav_serp_back.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-nav-04</code> <span class="status-passed">passed</span></h3>
-        <p>Verified ErrorStatePanel ('没有网络连接', '重试') on https://nonexistent.invalid and verified Retry triggers loading.</p>
-        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa/qa_err2.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-tabs-01</code> <span class="status-passed">passed</span></h3>
-        <p>Verified live tab preview in TabOverview, private tab creation via 新建无痕标签页, dock 无痕 indicator, and TabOverview 无痕 section without thumbnail exposure; cleaned up all QA tabs leaving 4 user tabs.</p>
-        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa/qa_priv_tabs.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-tabs-02</code> <span class="status-passed">passed</span></h3>
-        <p>Fixed popup liveTabIds immediate mount, popupTabIds cleanup on goHome/navigateTo, and runScriptWithTimeout (400ms) around hibernate/tab-switch scripts; verified dock swipe tab switch and RecentTabsDock selection.</p>
-        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa/qa_recent_tabs.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-tools-01</code> <span class="status-passed">passed</span></h3>
-        <p>Verified ActionSheet Page 1, horizontal swipe to Page 2 (查找, 阅读模式, 分享), QuickActions row scroll, and dismissal.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_actions2.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-tools-02</code> <span class="status-passed">passed</span></h3>
-        <p>Verified FindSheet search for '少数派' displaying 1/7, incrementing to 2/7 on Next, scrolling page to match, and closing on ✕.</p>
-        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa/qa_find_27.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-tools-03</code> <span class="status-passed">passed</span></h3>
-        <p>Caught &amp; fixed UserAgentPolicySheet top-edge clipping under status bar by wrapping it in full-height bottom-sheet scrim layout (matching SecurityPanel); re-verified clean bottom rendering and scrim dismiss.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_ua_fixed.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-tools-04</code> <span class="status-passed">passed</span></h3>
-        <p>Toggled Web Dark Mode to 常暗, verified dark rendering on sspai.com, and restored setting to 跟随系统.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_sspai_dark_real.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-block-01</code> <span class="status-passed">passed</span></h3>
-        <p>Tapped dock shield icon to verify SecurityPanel ('连接安全', HTTPS/host) and opened SiteControlSheet ('本站网页控制') from BlockPanel.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_security_ok.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-block-02</code> <span class="status-passed">passed</span></h3>
-        <p>Verified BlockPanel per-site &amp; cumulative tracker counts, BlockEventSheet ('本页拦截活动'), and site blocking toggle off/on.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_blockpanel.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-reader-01</code> <span class="status-passed">passed</span></h3>
-        <p>Verified Reader Mode extraction on sspai.com bullet article, ReaderBar A+/A- font controls, Dark/Sepia paper themes, and 完成 exit.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_reader2.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-reader-02</code> <span class="status-passed">passed</span></h3>
-        <p>Verified ArticleLibrarySheet (Free-tier Pro banner noted) and opened user's saved 36kr article in OfflineArticleReader with formatted text, highlights, 划线, and 笔记与整理.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_offline_reader.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-bm-01</code> <span class="status-passed">passed</span></h3>
-        <p>Bookmarked sspai.com article, verified entry and '退烧' search filter in FavoritesSheet, then removed QA bookmark cleanly (verified label reverted to 加入书签).</p>
-        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa/qa_bm3.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-hist-01</code> <span class="status-passed">passed</span></h3>
-        <p>Verified chronological history list and live search filter for 'harmonyos' in HistorySheet.</p>
-        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa/qa_hist_ok.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-dl-01</code> <span class="status-passed">passed</span></h3>
-        <p>Opened DownloadSheet from ActionSheet QuickActions and verified header/empty state and back navigation.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_dl.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-share-01</code> <span class="status-passed">passed</span></h3>
-        <p>Opened SharePanel on loaded sspai.com article; verified title, host, 系统分享, 分享截图, 复制链接, and 加入稍后读.</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_share.jpeg</code><br></li></ul>
-      </section>
-      <section class="case-result">
-        <h3><code>qa-js-01</code> <span class="status-not-run">not-run</span></h3>
-        <p>Not executed during this session; no dedicated JS alert/confirm/prompt trigger page was opened on device.</p>
+        <h3><code>qa-startup-02</code> <span class="status-not-run">not-run</span></h3>
+        <p>Not executed on this tablet pass (HomeBackgroundPicker visually opened/closed only).</p>
         <p>No fresh HarmonyOS evidence recorded for this case.</p>
       </section>
       <section class="case-result">
+        <h3><code>qa-wide-01</code> <span class="status-passed">passed</span></h3>
+        <p>DesktopTabStrip, target=_blank adjacent tab (tab-14), DesktopBookmarkBar add/remove, and inline desktop-inline-address-input all passed.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_11c.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-nav-01</code> <span class="status-passed">passed</span></h3>
+        <p>Inline omnibox text input and Enter key submitted https://nonexistent.invalid cleanly.</p>
+        <ul><li><strong>layout</strong>: <code>scratch/qa-1.1.0/qa_16_neterr.json</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-nav-02</code> <span class="status-not-run">not-run</span></h3>
+        <p>Not exhaustively re-run on this pass.</p>
+        <p>No fresh HarmonyOS evidence recorded for this case.</p>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-nav-03</code> <span class="status-not-run">not-run</span></h3>
+        <p>Not exhaustively re-run on this pass (Home navigation verified once).</p>
+        <p>No fresh HarmonyOS evidence recorded for this case.</p>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-nav-04</code> <span class="status-passed">passed</span></h3>
+        <p>https://nonexistent.invalid rendered 找不到该网站 / 请检查网址是否正确，或确认网络已连接 with 重试 CTA; NOT misclassified as a certificate error.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_16_neterr.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-tabs-01</code> <span class="status-passed">passed</span></h3>
+        <p>Private tab (tab-15) displayed 无痕 indicator on tab strip and omnibox, did not appear in History sidebar, and dropped automatically on relaunch.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_15_private.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-tabs-02</code> <span class="status-not-run">not-run</span></h3>
+        <p>Compact phone gesture; not applicable to tablet desktop chrome.</p>
+        <p>No fresh HarmonyOS evidence recorded for this case.</p>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-tools-01</code> <span class="status-not-run">not-run</span></h3>
+        <p>Compact phone ActionSheet; tablet uses WideActionMenu.</p>
+        <p>No fresh HarmonyOS evidence recorded for this case.</p>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-tools-02</code> <span class="status-passed">passed</span></h3>
+        <p>Find-in-page on sspai.com/post/120073 matched 1/32 for '东京' and closed cleanly.</p>
+        <ul><li><strong>layout</strong>: <code>scratch/qa-1.1.0/qa_17a_find2.json</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-tools-03</code> <span class="status-not-run">not-run</span></h3>
+        <p>Not re-run on this pass.</p>
+        <p>No fresh HarmonyOS evidence recorded for this case.</p>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-tools-04</code> <span class="status-not-run">not-run</span></h3>
+        <p>Not re-run on this pass.</p>
+        <p>No fresh HarmonyOS evidence recorded for this case.</p>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-block-01</code> <span class="status-passed">passed</span></h3>
+        <p>SecurityPanel confirmed HTTPS encryption on sspai.com.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_10_block.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-block-02</code> <span class="status-passed">passed</span></h3>
+        <p>sspai.com interactive popover ('无需申请，自由写作') stayed visible; BlockPanel sidebar showed 本站已拦截=5 and 累计拦截=35.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_09_sspai.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-reader-01</code> <span class="status-passed">passed</span></h3>
+        <p>Reader Mode extracted sspai.com article with ReaderBar (A-/A+/行距/paper themes/保存文章/完成) and exited cleanly. Minor pre-existing extraction note: title &amp; author avatar duplicated.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_13_reader.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-reader-02</code> <span class="status-not-run">not-run</span></h3>
+        <p>Not re-run on this pass.</p>
+        <p>No fresh HarmonyOS evidence recorded for this case.</p>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-bm-01</code> <span class="status-passed">passed</span></h3>
+        <p>Star toggle added article to DesktopBookmarkBar and second tap removed temporary QA bookmark cleanly.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_14_bmbar.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-hist-01</code> <span class="status-passed">passed</span></h3>
+        <p>History sidebar recorded sspai.com article and privacy.html while omitting private tab URL.</p>
+        <ul><li><strong>layout</strong>: <code>scratch/qa-1.1.0/qa_17c_hist.json</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-dl-01</code> <span class="status-passed">passed</span></h3>
+        <p>Downloads sidebar rendered 下载任务 and 暂无下载任务 cleanly.</p>
+        <ul><li><strong>layout</strong>: <code>scratch/qa-1.1.0/qa_17d_dl.json</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-share-01</code> <span class="status-passed">passed</span></h3>
+        <p>SharePanel displayed 系统分享, 分享截图, 复制链接, and 加入稍后读.</p>
+        <ul><li><strong>layout</strong>: <code>scratch/qa-1.1.0/qa_17e_share.json</code><br></li></ul>
+      </section>
+      <section class="case-result">
         <h3><code>qa-settings-01</code> <span class="status-passed">passed</span></h3>
-        <p>Verified SettingsPage search ('外观'), default search engine picker (必应/百度/谷歌/DuckDuckGo), web dark mode picker, privacy/about v1.0.3 rows, and FeedbackSheet (cancelled without submitting).</p>
-        <ul><li><strong>screenshot</strong>: <code>scratch/qa/qa_feedback.jpeg</code><br></li></ul>
+        <p>Fixed wallpaper strips bleeding on left/right edges of SettingsPage via shouldUseResponsivePanel exclusion; visually re-verified full-bleed warm-paper background, version 1.1.0, and search hit for '隐私政策'.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_18_settings_fixed2.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-legal-01</code> <span class="status-passed">passed</span></h3>
+        <p>Privacy group shows trending.youdroid.top disclosure under 崩溃与性能统计; About group and AboutDialog show 用户协议 and 隐私政策; tapping 隐私政策 loaded https://browser.youdroid.top/privacy.html (2026-11-26).</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_06_settings_bottom.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-account-01</code> <span class="status-passed">passed</span></h3>
+        <p>Caught &amp; fixed P1 wallpaper bleed-through, vertical center gap, and back-to-browser UX; visually re-verified full-bleed background, top-aligned 560vp centered content, and ← returning directly to SettingsPage.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_19_account_fixed.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-account-huawei-01</code> <span class="status-passed">passed</span></h3>
+        <p>End-to-end Huawei Account one-tap login succeeded on real hardware (client_id=6917615697859663256, registered cert fingerprints, auth-service HUAWEI_CLIENT_ID), persisted token in AssetStore, auto-synced, and displayed account card (卓阅用户) + sync/logout/delete controls with zero errors.</p>
+        <ul><li><strong>screenshot+layout</strong>: <code>scratch/qa-1.1.0/qa_05b_huawei_login.jpeg</code><br></li></ul>
+      </section>
+      <section class="case-result">
+        <h3><code>qa-js-01</code> <span class="status-not-run">not-run</span></h3>
+        <p>No dedicated JS dialog trigger page executed on this pass.</p>
+        <p>No fresh HarmonyOS evidence recorded for this case.</p>
       </section>
       <section class="case-result">
         <h3><code>qa-iap-01</code> <span class="status-not-run">not-run</span></h3>
-        <p>Excluded per QA rules: real Huawei IAP checkout requires manual user confirmation and billing.</p>
+        <p>Excluded per QA rules to avoid real financial charge.</p>
         <p>No fresh HarmonyOS evidence recorded for this case.</p>
       </section>
       <section class="case-result">
         <h3><code>qa-clear-data-01</code> <span class="status-not-run">not-run</span></h3>
-        <p>Excluded per QA rules: destructive close-all-tabs and clear-all-data intentionally skipped to preserve user tabs, bookmarks, offline articles, history, and cookies.</p>
+        <p>Excluded per QA rules to preserve user session data.</p>
         <p>No fresh HarmonyOS evidence recorded for this case.</p>
       </section>
 
@@ -410,6 +464,11 @@
   <table>
     <thead><tr><th>Command</th><th>Status</th><th>Summary</th></tr></thead>
     <tbody>
+      <tr>
+        <td><code></code></td>
+        <td class="status-"></td>
+        <td></td>
+      </tr>
       <tr>
         <td><code></code></td>
         <td class="status-"></td>

@@ -53,6 +53,13 @@ export default function wideWindowRegressionTest(): void {
       expect(shouldUseResponsivePanel(true, Overlay.HttpAuth)).assertFalse();
     });
 
+    it('keeps Settings and AccountCenter full-bleed instead of padded responsive panels', 0, (): void => {
+      expect(shouldUseResponsivePanel(true, Overlay.Settings)).assertFalse();
+      expect(shouldUseResponsivePanel(true, Overlay.AccountCenter)).assertFalse();
+      expect(resolveOverlayRowJustifyContent(BrowserLayoutClass.Desktop, Overlay.AccountCenter))
+        .assertEqual(FlexAlign.Center);
+    });
+
     it('centers responsive overlay panels across wide layout classes', 0, (): void => {
       expect(resolveOverlayRowJustifyContent(BrowserLayoutClass.Medium, Overlay.Settings))
         .assertEqual(FlexAlign.Center);

@@ -266,7 +266,8 @@ export function shouldUseResponsivePanel(isWide: boolean, sheet: Overlay): boole
     sheet !== Overlay.Permission && sheet !== Overlay.Find &&
     sheet !== Overlay.Address && sheet !== Overlay.Actions &&
     sheet !== Overlay.PrivacyConsent && sheet !== Overlay.JsPrompt &&
-    sheet !== Overlay.HttpAuth;
+    sheet !== Overlay.HttpAuth && sheet !== Overlay.Settings &&
+    sheet !== Overlay.AccountCenter;
 }
 
 export function resolveOverlayRowJustifyContent(
@@ -274,6 +275,7 @@ export function resolveOverlayRowJustifyContent(
   sheet: Overlay
 ): FlexAlign {
   if (sheet === Overlay.QuickSiteEditor || sheet === Overlay.PrivacyConsent ||
+    sheet === Overlay.Settings || sheet === Overlay.AccountCenter ||
     shouldUseResponsivePanel(layoutClass >= BrowserLayoutClass.Medium, sheet)) {
     return FlexAlign.Center;
   }
@@ -2152,9 +2154,12 @@ struct Index {
         isPro: this.isPro,
         remoteDeviceTabs: this.remoteDeviceTabs,
         onSyncNow: async (): Promise<boolean> => await this.runCloudSync(),
-        onOpenUrl: (url: string): void => { this.navigateTo(url); },
+        onOpenUrl: (url: string): void => {
+          this.sheet = Overlay.None;
+          this.navigateTo(url);
+        },
         onAuthChanged: (): void => { void this.refreshAccountAndSync(); },
-        onDismiss: (): void => { this.sheet = Overlay.None; }
+        onDismiss: (): void => { this.sheet = Overlay.Settings; }
       })
         .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
     } else if (this.sheet === Overlay.Permission && this.pendingSitePermission !== undefined) {
